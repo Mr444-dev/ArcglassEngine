@@ -4,6 +4,17 @@
 
 <h1 align="center">Arcglass Engine</h1>
 
+A browser sketch and a Windows editor share a small scene format. Arrange the seven objects in the observatory, inspect their serialized transforms and move the file into a native editing session.
+
+![Browser scene layout with three suspended spheres above cylindrical plinths and a transform inspector](docs/interactive-preview.jpg)
+
+**[Compose a scene](https://portfolio.michaelrusinek.workers.dev/demos/arcglass-engine/)** · [Case study](https://portfolio.michaelrusinek.workers.dev/work/arcglass-engine/) · [Browser source](demo/)
+
+**Try it.** Select the central sphere and change its height. Export `.arcscene`, then use **Ctrl + O** in the Windows editor or launch `EngineEditor.exe --scene "Observatory.arcscene"`. The companion writes version 1 scene files. The editor validates each entity and accepts up to eight. Canvas draws the layout sketch. Direct3D 12 handles the native view. The camera, colors and shading are specific to each renderer.
+
+From the repository root, run `python -m http.server 8000 --bind 127.0.0.1 --directory demo` and open [localhost:8000](http://localhost:8000/). The browser view needs no account or API key.
+
+
 <p align="center"><strong>C++20 and Direct3D 12 engine prototype with a custom Windows editor</strong></p>
 
 <p align="center">

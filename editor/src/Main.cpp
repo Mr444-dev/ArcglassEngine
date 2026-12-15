@@ -473,7 +473,20 @@ bool PackageProjectForShipping(const std::filesystem::path& runtimeExecutable, s
 }
 
 int main(int argc, char* argv[]) {
-    (void)argc;
+    std::optional<std::filesystem::path> startupPath;
+    std::vector<EditorEntity> startupEntities;
+    if (argc == 3 && std::string(argv[1]) == "--scene") {
+        // Use the wide Windows argument so a downloaded scene can live in a Unicode path.
+        int count = 0;
+        auto arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+        if (!arguments || count != 3) {
+            if (arguments) LocalFree(arguments);
+            return 2;
+        }
+        startupPath = std::filesystem::absolute(arguments[2]);
+        LocalFree(arguments);
+        if (!LoadSceneFile(*startupPath, startupEntities)) return 2;
+    }
 
     ENGINE_LOG_INFO("=================================================");
     ENGINE_LOG_INFO("   Arcglass Engine Editor  ");
@@ -627,6 +640,12 @@ int main(int argc, char* argv[]) {
     std::vector<EditorEntity> dragUndoSnapshot;
     std::filesystem::path currentScenePath;
     bool sceneDirty = false;
+    if (startupPath) {
+        currentScenePath = *startupPath;
+        sceneEntities = std::move(startupEntities);
+        selectedEntity = sceneEntities.empty() ? -1 : 0;
+        ENGINE_LOG_INFO("Opened startup scene '{}'.", currentScenePath.string());
+    }
 
     std::filesystem::path currentAssetDirectory = assetRoot;
     std::vector<AssetBrowserItem> assetItems;

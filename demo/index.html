@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Arcglass | Michael Rusinek</title>
+    <meta name="description" content="Editor companion · MGE_SCENE 1" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="viewer.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <strong
+          ><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M16 0 31 8 16 16 1 8Z M1 12 16 20 31 12V18L16 26 1 18Z M1 22 16 30 31 22V24L16 32 1 24Z"
+            /></svg
+          >Arcglass</strong
+        ><span class="tag">Editor companion · MGE_SCENE 1</span
+        ><a href="https://github.com/Mr444-dev/ArcglassEngine">Source ↗</a>
+      </nav>
+    </header>
+    <main>
+      <div class="row even">
+        <h1>Compose a scene</h1>
+        <div class="row">
+          <button id="reset">Reset</button
+          ><button id="save" class="primary">Export .arcscene ↓</button>
+        </div>
+      </div>
+      <p>
+        Adjust the layout in this browser sketch, then open the exported scene in the Windows editor
+        with Ctrl + O.
+      </p>
+      <div class="split">
+        <section class="panel stage">
+          <div class="row even">
+            <small>Orthographic sketch</small><span class="eyebrow">01 / Observatory</span>
+          </div>
+          <canvas
+            id="view"
+            aria-label="Isometric view of an astronomical model with three spheres on pedestals."
+          ></canvas>
+          <label
+            >Orbit view<input id="orbit" type="range" min="-180" max="180" value="28" /><output
+              id="deg"
+            ></output
+          ></label>
+        </section>
+        <aside class="panel">
+          <div class="row even">
+            <h2>Hierarchy</h2>
+            <code>7 / 8</code>
+          </div>
+          <div id="nodes"></div>
+          <div class="rule"></div>
+          <h2>Transform</h2>
+          <div id="sliders"></div>
+        </aside>
+      </div>
+      <details class="panel spaced">
+        <summary>Inspect exported scene</summary>
+        <pre id="text"></pre>
+      </details>
+      <p class="mini">
+        The file stores names, transforms, primitive types, velocity and component flags. Colors,
+        shading and camera angle belong to this Canvas preview. The native editor uses its own
+        Direct3D 12 shaders.
+      </p>
+    </main>
+  </body>
+</html>
