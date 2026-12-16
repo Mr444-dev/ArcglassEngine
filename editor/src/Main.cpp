@@ -20,6 +20,7 @@
 #include <iomanip>
 #include <iterator>
 #include <limits>
+#include <locale>
 #include <optional>
 #include <thread>
 
@@ -338,16 +339,36 @@ std::optional<std::filesystem::path> ChooseAssetFile(void* ownerHandle, const st
     return std::nullopt;
 }
 
+bool IsValidSceneEntity(const EditorEntity& entity) {
+    const float values[] = {entity.posX, entity.posY, entity.posZ, entity.rotY,
+        entity.scaleX, entity.scaleY, entity.scaleZ, entity.velY};
+    return !entity.name.empty() && entity.name.size() <= 128 &&
+        entity.name.find_first_of("\r\n\0", 0, 3) == std::string::npos &&
+        entity.type >= 0 && entity.type <= 4 &&
+        std::all_of(std::begin(values), std::end(values), [](float value) { return std::isfinite(value); }) &&
+        entity.scaleX > 0.0f && entity.scaleY > 0.0f && entity.scaleZ > 0.0f &&
+        (entity.componentMask & ~0x1Fu) == 0u;
+}
+
 bool SaveSceneFile(const std::filesystem::path& path, const std::vector<EditorEntity>& entities) {
-    if (entities.size() > 8) {
-        ENGINE_LOG_ERROR("Cannot save scene: the editor currently supports at most 8 entities.");
+    namespace fs = std::filesystem;
+    if (entities.size() > 8 || !std::all_of(entities.begin(), entities.end(), IsValidSceneEntity)) {
+        ENGINE_LOG_ERROR("Scene must contain at most eight valid entities.");
         return false;
     }
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    if (!file) {
-        ENGINE_LOG_ERROR("Cannot open scene file for writing: {}", path.string());
+
+    // Reserve our own staging directory. A stale save or another editor must
+    // never cause us to truncate a file we do not own.
+    auto staging = path;
+    staging += ".saving";
+    std::error_code error;
+    if (!fs::create_directory(staging, error)) {
+        ENGINE_LOG_ERROR("Cannot reserve staging directory '{}'. Check for an interrupted save.", staging.string());
         return false;
     }
+    const auto temporary = staging / "scene.tmp";
+    std::ofstream file(temporary, std::ios::binary);
+    file.imbue(std::locale::classic());
     file << "MGE_SCENE 1\n" << entities.size() << '\n' << std::setprecision(9);
     for (const auto& entity : entities) {
         file << std::quoted(entity.name) << ' '
@@ -355,8 +376,15 @@ bool SaveSceneFile(const std::filesystem::path& path, const std::vector<EditorEn
              << entity.rotY << ' ' << entity.scaleX << ' ' << entity.scaleY << ' ' << entity.scaleZ << ' '
              << entity.type << ' ' << entity.velY << ' ' << entity.componentMask << '\n';
     }
-    if (!file) {
-        ENGINE_LOG_ERROR("Failed while writing scene file: {}", path.string());
+    file.close();
+    if (file) fs::rename(temporary, path, error);
+    const bool saved = file && !error;
+    std::error_code cleanup;
+    if (!saved) fs::remove(temporary, cleanup);
+    fs::remove(staging, cleanup);
+    if (cleanup) ENGINE_LOG_ERROR("Check staging directory '{}': {}", staging.string(), cleanup.message());
+    if (!saved) {
+        ENGINE_LOG_ERROR("Failed to save '{}': {}", path.string(), error ? error.message() : "write failed");
         return false;
     }
     ENGINE_LOG_INFO("Saved {} scene entities to '{}'.", entities.size(), path.string());
@@ -369,6 +397,13 @@ bool LoadSceneFile(const std::filesystem::path& path, std::vector<EditorEntity>&
         ENGINE_LOG_ERROR("Cannot open scene file: {}", path.string());
         return false;
     }
+    file.imbue(std::locale::classic());
+    file.seekg(0, std::ios::end);
+    if (!file || file.tellg() > std::streamoff{65536}) {
+        ENGINE_LOG_ERROR("Cannot read scene or file exceeds 64 KiB.");
+        return false;
+    }
+    file.seekg(0);
     std::string magic;
     unsigned version = 0;
     size_t entityCount = 0;
@@ -388,19 +423,14 @@ bool LoadSceneFile(const std::filesystem::path& path, std::vector<EditorEntity>&
             ENGINE_LOG_ERROR("Malformed entity {} in '{}'.", index, path.string());
             return false;
         }
-        const float values[] = {entity.posX, entity.posY, entity.posZ, entity.rotY,
-            entity.scaleX, entity.scaleY, entity.scaleZ, entity.velY};
-        if (entity.name.empty() || entity.name.size() > 128 || entity.type < 0 || entity.type > 4 ||
-            std::any_of(std::begin(values), std::end(values), [](float value) { return !std::isfinite(value); }) ||
-            entity.scaleX <= 0.0f || entity.scaleY <= 0.0f || entity.scaleZ <= 0.0f ||
-            (entity.componentMask & ~0x1Fu) != 0u) {
+        if (!IsValidSceneEntity(entity)) {
             ENGINE_LOG_ERROR("Entity {} contains invalid values in '{}'.", index, path.string());
             return false;
         }
         loaded.push_back(std::move(entity));
     }
     std::string trailingData;
-    if (file >> trailingData) {
+    if ((file >> trailingData) || file.bad() || !file.eof()) {
         ENGINE_LOG_ERROR("Unexpected data after scene entities in '{}'.", path.string());
         return false;
     }

@@ -14,6 +14,31 @@ const canvas = $('view'),
   ctx = canvas.getContext('2d');
 const fields = ['X', 'Y', 'Z', 'Scale'];
 let entities, chosen;
+const historyBack = [], historyForward = [];
+function snapshot() {
+  return { entities: entities.map(row => row.slice()), chosen, orbit: $('orbit').value };
+}
+function updateButtons() {
+  $('undo').disabled = historyBack.length === 0;
+  $('redo').disabled = historyForward.length === 0;
+}
+function remember() {
+  historyBack.push(snapshot());
+  if (historyBack.length > 50) historyBack.shift();
+  historyForward.length = 0;
+  updateButtons();
+}
+function restore(from, to) {
+  if (!from.length) return;
+  to.push(snapshot());
+  const state = from.pop();
+  entities = state.entities;
+  $('orbit').value = state.orbit;
+  select(state.chosen);
+  updateButtons();
+}
+$('undo').onclick = () => restore(historyBack, historyForward);
+$('redo').onclick = () => restore(historyForward, historyBack);
 function serialize() {
   const lines = entities.map(([name, x, y, z, s, type]) =>
     [JSON.stringify(name), x, y, z, 0, s, s, s, type, 0, type === 3 ? 2 : 0].join(' '),
@@ -121,7 +146,11 @@ function select(i) {
     input.step = 0.01;
     input.value = entities[i][j + 1];
     out.value = Number(input.value).toFixed(2);
+    let editing = false;
+    input.onchange = () => { editing = false; };
     input.oninput = () => {
+      if (!editing) remember();
+      editing = true;
       entities[i][j + 1] = +input.value;
       out.value = (+input.value).toFixed(2);
       render();
@@ -138,6 +167,7 @@ initial.forEach(([name, , , , , type], i) => {
   $('nodes').append(b);
 });
 $('reset').onclick = () => {
+  if (entities) remember();
   entities = initial.map((r) => r.slice());
   $('orbit').value = 28;
   select(4);
