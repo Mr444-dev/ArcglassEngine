@@ -14,6 +14,8 @@ A browser sketch and a Windows editor share a small scene format. Arrange the se
 
 **Try it.** Select the central sphere and change its height. Export `.arcscene`, then use **Ctrl + O** in the Windows editor or launch `EngineEditor.exe --scene "Observatory.arcscene"`. The companion writes version 1 scene files. The editor validates each entity and accepts up to eight. Canvas draws the layout sketch. Direct3D 12 handles the native view. The camera, colors and shading are specific to each renderer.
 
+**Reopen a layout.** Export the Observatory, reset it and choose **Open layout**. The browser checks all seven objects, their order, uniform scales and slider limits before replacing the scene. Undo restores the previous layout. For other scenes use the Windows editor.
+
 From the repository root, run `python -m http.server 8000 --bind 127.0.0.1 --directory demo` and open [localhost:8000](http://localhost:8000/). The browser view needs no account or API key.
 
 
