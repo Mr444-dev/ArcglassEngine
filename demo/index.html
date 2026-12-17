@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Arcglass | Michael Rusinek</title>
     <meta name="description" content="Editor companion · MGE_SCENE 1" />
-    <link rel="stylesheet" href="style.css" />
-    <script defer src="viewer.js"></script>
+    <link rel="stylesheet" href="style.css?v=2" />
+    <script defer src="viewer.js?v=2"></script>
   </head>
   <body>
     <header>
@@ -26,13 +26,16 @@
       <div class="row even">
         <h1>Compose a scene</h1>
         <div class="row">
+          <button id="undo" disabled>Undo</button>
+          <button id="redo" disabled>Redo</button>
+          <button id="open">Open layout</button>
+          <input type="file" id="file" accept=".arcscene" hidden />
           <button id="reset">Reset</button
           ><button id="save" class="primary">Export .arcscene ↓</button>
         </div>
       </div>
-      <p>
-        Adjust the layout in this browser sketch, then open the exported scene in the Windows editor
-        with Ctrl + O.
+      <p id="notice" role="status">
+        Export the Observatory and reopen it here or use Ctrl + O in the Windows editor.
       </p>
       <div class="split">
         <section class="panel stage">
