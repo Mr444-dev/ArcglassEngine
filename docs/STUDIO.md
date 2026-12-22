@@ -1,58 +1,82 @@
 # Arcglass Studio
 
-The Windows launcher opens ArcglassStudio.exe. Keep Studio.hlsl, Meridian.glb and Inter.ttf next to the executable. The shader compiles on startup. A compiler failure writes studio-error.log in the working directory.
+The Windows package starts Solstice. Keep Studio.hlsl, Orbit.lua, Inter.ttf and the three GLBs beside ArcglassStudio.exe. The executable contains the Arcglass icon. Direct3D compiles the shaders at launch. Check studio-error.log in the working directory on startup failure.
 
-## Start with the lens
+## Controls
 
-1. Drag the viewport to orbit. Scroll to zoom. Click a mesh or search for Front lens in Hierarchy.
-2. Change roughness and metallic, then vary exposure. The copper and ceramic presets replace the current surface. Revert edits returns to the surface as it was when selected.
-3. Save material writes a linear RGB .agmat preset. Select a different mesh and use Import file to apply the preset. The preset stores color, metallic, roughness, emission, UV tiling, normal strength and glow gain. Open Material details to try Graphite and Amber. It excludes position and visibility.
-4. Choose Move (W), Rotate (E) or Scale (R), then drag an axis endpoint. Ctrl+Z and Ctrl+Y undo and redo up to 100 part edits. The history clears on model replacement. Camera, environment and scene effects are outside the history. For precise placement edit the three world offsets. Expand the groups in Hierarchy or filter by mesh name.
-5. Use Open / Import to load a Radiance .hdr panorama. Toggle Shadows and Dust independently. In Particle emitter, press Embers and tune Count and Speed.
-6. Save scene writes an .agscene snapshot with geometry, group paths, material factors, image pixels, HDR environment, translation, rotation, scale, baked animation, visibility, selection, camera, exposure and effects. Reopen through Open / Import. Save before switching models or closing. There is no automatic recovery or merge.
+Drag the scene to take over the camera, scroll to zoom and click a part to select it. Pause stops the camera. Stop in Lua studio also stops scripted motion. Toggle Gizmo and drag an axis tip with W for translation, E for rotation or R for scale. Ctrl+Z and Ctrl+Y traverse up to 100 part edits. The history excludes camera, scripts and global settings.
 
-## Show and verify
+* F2 opens the asset browser at the executable directory. Click a file or drop a single supported file from Explorer on the window. Opening another model replaces the scene. Save before switching.
+* F3 opens Lua studio. Edit and run the buffer or save a .lua file. Dropping a script loads text. Press Run to execute it.
+* F4 opens a fixed GGX graph. Toggle the tint, roughness and emission paths and adjust values. The wiring is predefined. Save material exports factors, routing, normal gain, UV repetition and emission gain. Texture pixels belong to scenes.
+* F5 shows the last 300 samples with per pass statistics. Reset after changing settings. Export CSV replaces %TEMP%/ArcglassStudio-profile.csv.
 
-Run these commands in the distribution directory. The tour rotates Meridian with 320 embers and dust enabled. Close the window to stop. Verification returns zero on success and logs exceptions to studio-error.log.
+Save scene creates a version 3 .agscene snapshot with geometry, maps, camera, environment, animation samples, palette data, blend, transforms and effects. The reader accepts versions 1 and 2. A staged file replaces the destination after the stream closes. The ARCGLASS menu can recover the single shared %TEMP%/ArcglassStudio-recovery.agscene checkpoint. Dirty edits trigger a snapshot at a 30 second interval during editing. Camera motion alone, transient particle state and Lua code are excluded. Save scripts separately.
 
-```powershell
-.\ArcglassStudio.exe --tour
-.\ArcglassStudio.exe --verify-ui
-.\ArcglassStudio.exe --verify-studio Meridian.glb
-```
+## Lua
 
-The UI check injects ImGui mouse events into the default 1440 x 900 layout. It checks X translation, rotation and scaling, hierarchy selection, Copper, undo and redo. It bypasses OS file dialogs. The second check imports a model, applies a material preset, loads synthetic HDR pixels, restores edited scene state and rejects truncated files. Also exercised with BoxTextured.glb and RiggedSimple.glb. For clips it checks that posed positions change. DamagedHelmet.glb was inspected visually. External samples are not bundled.
+Orbit.lua runs with the bundled tour. Use trusted files. Studio exposes math and three commands. The first mesh matching a name receives the command. Each frame starts with authored state and restores it after recording the draw commands.
+
+    function update(t, dt)
+        move("Rotator", 0, 0.1 * math.sin(t), 0)
+        rotate("Azimuth hoop 01", 0, math.cos(t) * 15, 0)
+        glow("Power bus", 3 + math.sin(2*t))
+    end
+
+Time is in seconds, rotation in degrees. The VM loads text chunks only. Its limits are 8191 source bytes, 4 MiB of Lua allocations, 50000 VM instructions per call and 2048 part writes per frame. The host opens no file, package, OS or debug library. This is an in-process scripting tool. Do not treat it as isolation for hostile scripts.
 
 ## Scene data
 
-The default model is an original GLB generated by scripts/meridian.py from the repository root. Its 39 mesh nodes contain 23,360 triangles. Studio traverses the active scene, bakes world transforms into vertex positions, transforms normals by the inverse transpose and computes flat normals if missing. The GPU receives an expanded vertex stream and per draw constants. Each visible primitive costs one draw. Parent paths group primitives. Transforms are baked, so changing a parent transform is not supported.
+Solstice has 210 parts and 31712 triangles. Meridian retains the original 39 parts. Regenerate with python scripts/meridian.py --showcase or omit the flag for Meridian. Generate the two joint fixture with python scripts/flex.py and the studio environment with python scripts/softbox.py Softbox.hdr.
 
-The importer accepts triangle glTF 2.0 models in GLB, embedded base64 and sibling .bin files. It limits input and declared buffers to 128 MiB each and expanded geometry to six million vertices. The material shader uses GGX distribution, Smith visibility approximation, Schlick Fresnel, two directional lights, analytical environment lighting and a filmic tone curve. Base color, normal, metallic and roughness, occlusion and emissive maps use UV0 with bilinear repeat filtering. PNG and JPEG images can live in GLB buffer views or sibling files. The float atlas holds up to 24 Mi texels including headers (384 MiB before temporary copies). Alpha blending, morphs, external subdirectories and compressed geometry are outside this preview. The older EngineEditor.exe retains its eight slot .arcscene format.
+glTF 2.0 triangle primitives support GLB, embedded base64 buffers and sibling .bin files. Positions and normals use baked node transforms. Hierarchy groups show named parents. Limits include 128 MiB input, 128 MiB declared buffers, six million expanded vertices, 100000 parts, 8192 pixels per image dimension and 24 Mi float4 atlas entries before prefiltering. PNG and JPEG use embedded views or sibling files. UV0 uses bilinear repeat filtering. Morphs, cubic splines, compressed meshes and translucent materials are unsupported.
 
-Snapshots use a versioned Windows binary layout for Studio only. A temporary file replaces the destination after the stream closes successfully. Limits include 100,000 parts and 8192 pixels per image dimension.
+## Animation
 
-Third party code includes stb_image (21866938), Dear ImGui v1.90.9 (cb16be3a) and cgltf v1.15 (360db1a9). Their licenses are in third_party.
+Load Flex.glb and drag Blend between the two normalized clips. The importer samples linear or step TRS channels at about 30 Hz. Four joint influences per vertex feed a vertex shader for mesh and shadow positions. The CPU interpolates palette matrices and mirrors positions for ray picking. Normals still follow the first baked clip. Linear matrix blending can shrink joints. Playback keeps the CPU cache, so this implementation does not claim a CPU speedup. The first timeline controls both clips. Limits include 120 seconds, six million cached vertices and two million palette matrices per clip.
 
-## Lighting and animation
+## Frame pipeline
 
-The key light renders a 2048 by 2048 depth map each frame. Nine depth comparisons filter the shadow on other meshes and the ground. Two soft contact estimates supplement the ground. Moving objects beyond the fixed light volume can clip shadows. The rim light has no shadow map.
+The single direct queue runs a dependency graph of five callbacks. Simulation feeds embers, shadows feed sky and opaque shading, and embers composite after geometry. Passes record explicit barriers. Resource aliasing and asynchronous queues are outside this implementation. Parallel STL processes independent part bounds and HDR rows. The runtime decides the worker count.
 
-Open Softbox.hdr from the Windows package or run python scripts/softbox.py Softbox.hdr. The shader integrates 16 directions for diffuse light and another 16 around the reflection direction for rough specular light. This approximation trades extra pixel cost for simplicity. No prefiltered GGX mip chain is generated.
+The key light uses two 2048 square regions in a 4096 by 2048 shadow atlas with 3 by 3 comparison filtering. A camera relative near volume falls back to the wider scene projection. The split can be visible and large edits may exceed coverage. The rim light has no shadow.
 
-The ember emitter draws up to 4096 additive, depth tested billboards with a procedural lifetime and orbit. Speed changes alter the phase. Dust is a separate backdrop effect. Neither simulates collisions.
-
-Studio samples the first glTF TRS clip on import at approximately 30 Hz. It blends up to four joint influences per vertex with inverse bind matrices. Playback interpolates baked positions and normals on the CPU. The six million animated vertex limit applies across all frames. Long or dense clips may exceed it. Step keys are sampled and can soften during playback. Cubic splines, clip mixing and live bone editing are unsupported. Use Play or drag the timeline to inspect a pose. Version 2 scenes store the baked samples. Studio also reads version 1.
+Open Softbox.hdr to exercise three GGX roughness levels and a diffuse convolution with 96 samples per output texel. The shader interpolates levels. This is a reduced resolution approximation. Ember simulation uses a D3D12 compute dispatch in groups of 64 with up to 4096 persistent particles, gravity, lifetime and floor collision. Mesh collisions are unsupported. The Dust option affects the backdrop separately.
 
 ## GPU measurements
 
-Run ArcglassStudio.exe --gpu-capture in a writable folder. Keep the 1440 x 900 window visible and leave the scene untouched. The first 60 frames warm up the renderer. The next 300 samples replace studio-gpu.csv. Copy it before repeating. The graph in the editor shows the latest 120 samples.
+Run ArcglassStudio.exe --capture-tour from a writable directory to produce solstice.csv. Leave the 1440 by 900 window untouched. After 60 warmup frames it records 300 frames with animated camera, Lua, dust, 640 embers, shadows and the analytical sky. No HDR file is loaded. On the local GTX 1660 SUPER, i3 13100F Windows machine, clocks and other desktop workloads were uncontrolled.
 
-D3D12 timestamps on the direct queue bracket the depth clear, directional shadow pass, background and mesh draws. The difference in ticks is divided by the queue frequency. Query resolution, UI, presentation and CPU waits are outside the interval. Readback follows the existing per frame GPU wait. This favors instrumentation simplicity over pipelined throughput.
+| Interval in milliseconds | Median | p95 |
+| --- | ---: | ---: |
+| Scene GPU | 0.965 | 2.564 |
+| Particle compute | 0.033 | 0.368 |
+| Shadow atlas | 0.566 | 1.477 |
+| Sky and ground | 0.115 | 0.223 |
+| Geometry | 0.278 | 0.535 |
+| Ember draw | 0.003 | 0.006 |
+| CPU pose preparation | 0.076 | 0.504 |
+| Present and fence wait | 15.671 | 21.438 |
+| Frame interval | 16.656 | 24.539 |
 
-Default Meridian, shadows enabled, no HDR panorama or particles. Windows, GTX 1660 SUPER, driver 32.0.16.1714, i3 13100F, Release, shader model 5.1. Desktop load and GPU clocks were uncontrolled. Median uses the middle pair and p95 uses rank 285 of 300.
+Six D3D12 timestamps delimit five intervals. The first interval includes setup and the depth clear. UI, presentation, recording copies and CPU waits are outside the GPU total. The CPU pose timer excludes Lua and UI. Frame interval comes from ImGui DeltaTime. Synchronized presentation and a per frame fence serialize work. Percentiles use rank 285 of 300. Per-pass medians are independent. Raw samples are in [solstice.csv](measurements/solstice.csv). Earlier studio-gpu files describe an older Meridian build.
 
-| Run | Median ms | p95 ms | Peak ms |
-| --- | ---: | ---: | ---: |
-| [1](measurements/studio-gpu-1.csv) | 0.500 | 0.977 | 1.042 |
-| [2](measurements/studio-gpu-2.csv) | 0.452 | 0.609 | 1.292 |
-| [3](measurements/studio-gpu-3.csv) | 0.423 | 0.979 | 1.954 |
+## Reproduction
+
+Run in the package directory.
+
+    .\ArcglassStudio.exe --verify-ui
+    .\ArcglassStudio.exe --verify-lua
+    .\ArcglassStudio.exe --verify-studio Meridian.glb
+    .\ArcglassStudio.exe --verify-studio Solstice.glb
+    .\ArcglassStudio.exe --verify-studio Flex.glb
+    .\ArcglassStudio.exe --inspect
+
+UI verification injects ImGui events for X translation, rotation, scaling, selection, Copper, undo and redo at default dimensions. It bypasses OS dialogs. Lua verification checks 5000 calls and interruption of an endless loop. Scene checks cover material and snapshot round trips, malformed inputs and movement when animated. Flex also checks that changing blend changes mirrored positions. The checks do not compare GPU pixels with a numerical reference.
+
+To record 360 RGBA frames at a fixed 24 Hz, use a fresh filename and allow 1.87 GB for the intermediate file. The recorder opens the profiler, graph and script windows on a schedule. Its timing values describe recording conditions.
+
+    .\ArcglassStudio.exe --record tour.rgba
+    ffmpeg -f rawvideo -pix_fmt rgba -s 1440x900 -r 24 -i tour.rgba -c:v libx264 -pix_fmt yuv420p tour.mp4
+
+Third party dependencies include Lua 5.4.8 (core and math), stb_image 21866938, Dear ImGui v1.90.9, cgltf v1.15 and Inter. The distribution includes license notices.

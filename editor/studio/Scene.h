@@ -24,9 +24,21 @@ struct Part {
     DirectX::XMFLOAT3 offset{};
     DirectX::XMFLOAT3 rotation{}, scale{1, 1, 1};
     float tiling = 1, normalStrength = 1, emissionGain = 2;
+    unsigned inputs = 7;
     bool visible = true;
 };
+struct Influence {
+    DirectX::XMFLOAT3 bind{};
+    unsigned part{};
+    DirectX::XMUINT4 ids{};
+    DirectX::XMFLOAT4 weight{};
+};
 struct Model {
+    bool captureRig = false;
+    std::vector<Influence> influences;
+    std::vector<DirectX::XMFLOAT4X4> bones, second;
+    float blend = 0;
+
     std::vector<Vertex> vertices;
     std::vector<Part> parts;
     std::vector<DirectX::XMFLOAT4> atlas{{0, 0, 0, 0}};

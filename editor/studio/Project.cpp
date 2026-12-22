@@ -42,10 +42,10 @@ struct Archive {
         bytes(v.data(), length);
     }
     void process(Model& m) {
-        unsigned id = 0x32475341;
+        unsigned id = 0x33475341;
         scalar(id);
-        valid(id == 0x31475341 || id == 0x32475341);
-        bool modern = id == 0x32475341;
+        valid(id == 0x33475341 || id == 0x31475341 || id == 0x32475341);
+        bool modern = id != 0x31475341;
         array(m.vertices, 6000000);
         array(m.atlas, 25165824);
         valid(!m.vertices.empty() && !m.atlas.empty());
@@ -100,6 +100,10 @@ struct Archive {
             }
             scalar(p.maps);
             scalar(p.emissive);
+            if (id == 0x33475341) {
+                scalar(p.inputs);
+                valid(p.inputs <= 7);
+            }
             map(p.emissive);
             map(p.maps.x);
             map(p.maps.y);
@@ -131,6 +135,21 @@ struct Archive {
                   ((m.frames.empty() && m.duration == 0) || (m.duration > 0 && m.frames.size() / next >= 2)));
             for (auto& v : m.frames)
                 valid(std::isfinite(v.position.x) && std::isfinite(v.position.y) && std::isfinite(v.position.z));
+        }
+        if (id == 0x33475341) {
+            array(m.influences, 6000000);
+            array(m.bones, 2000000);
+            array(m.second, 2000000);
+            scalar(m.blend);
+            valid(m.blend >= 0 && m.blend <= 1 && (m.second.empty() || m.second.size() == m.bones.size()));
+            if (!m.bones.empty()) {
+                valid(!m.frames.empty() && m.influences.size() == next &&
+                      m.bones.size() % (m.frames.size() / next) == 0);
+                auto count = m.bones.size() / (m.frames.size() / next);
+                for (auto& v : m.influences)
+                    valid(v.part < m.parts.size() && std::max({v.ids.x, v.ids.y, v.ids.z, v.ids.w}) < count);
+            } else
+                valid(m.influences.empty());
         }
         if (in) {
             valid(remaining == 0);

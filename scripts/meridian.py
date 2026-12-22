@@ -73,9 +73,30 @@ for j in range(12):
 for j in range(3):
     radius=2.15+j*.25
     part('Azimuth hoop', [2,1,3][j],[0,1.76,-1.47],[(radius-.035,-.04),(radius,-.04),(radius,.04),(radius-.035,.04),(radius-.035,-.04)],pi/2,120)
+import sys
+showcase='--showcase' in sys.argv
+if showcase:
+    scene["materials"][0]["pbrMetallicRoughness"].update(baseColorFactor=[.075,.104,.15,1],metallicFactor=.78)
+    scene["materials"][2]["pbrMetallicRoughness"].update(baseColorFactor=[.97,.45,.12,1],metallicFactor=.86)
+    for i in range(48):
+        a=i*pi/24
+        x,z=3.53*cos(a),3.53*sin(a)
+        part(f'Fin {i:02}',2 if i%4==0 else 1,[x,-.55,z],[(.063,-.33),(.063,.13),(.035,.17),(0,.17)],0,8)
+    for i in range(16):
+        a=i*pi/8
+        x,z=2.7*cos(a),2.7*sin(a)
+        for k,r in enumerate([.17,.12,.08]):
+            part(f'Relay {i:02}.{k}',[1,2,3][k],[x,-.43+k*.13,z],[(r,-.06),(r,.06),(0,.06)],0,12)
+    for i in range(3):
+        r=2.9+.15*i
+        part(f'Tracker {i}',[2,3,1][i],[0,1.76,-1.47],[(r-.012,-.02),(r,.02),(r-.012,.02)],pi/2,120)
+    for i in range(72):
+        a=i*pi/36
+        part(f'Encoder {i:02}',5 if i%6==0 else 2,[2.78*cos(a),1.76+2.78*sin(a),-1.47],[(.025,-.03),(.025,.03),(0,.03)],pi/2,8)
 groups={}
 for i,node in enumerate(scene['nodes']):
     key='01   Platform' if i<10 else '02   Optical assembly' if i<24 else '03   Guide lights' if i<36 else '04   Azimuth rings'
+    if i>=39:key='05   Cooling' if i<87 else '06   Relays' if i<135 else '07   Tracking'
     groups.setdefault(key,[]).append(i)
 scene['scenes'][0]['nodes']=[]
 for key,children in groups.items():
@@ -85,4 +106,4 @@ scene['buffers']=[dict(byteLength=len(blob))]
 data=json.dumps(scene,separators=(',',':')).encode()
 data+=b' '*(-len(data)%4)
 out=struct.pack('<4sIIII',b'glTF',2,28+len(data)+len(blob),len(data),0x4E4F534A)
-Path('editor/studio/Meridian.glb').write_bytes(out+data+struct.pack('<II',len(blob),0x004E4942)+blob)
+Path('editor/studio/Solstice.glb' if showcase else 'editor/studio/Meridian.glb').write_bytes(out+data+struct.pack('<II',len(blob),0x004E4942)+blob)

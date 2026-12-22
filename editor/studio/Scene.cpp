@@ -139,7 +139,13 @@ void append(Images& images, Model& model, const cgltf_node& node, const cgltf_pr
             part.maps = {images.get(model, p.base_color_texture), images.get(model, p.metallic_roughness_texture),
                          images.get(model, mat->normal_texture), images.get(model, mat->occlusion_texture)};
     }
+    unsigned base = unsigned(model.bones.size());
+    if (model.captureRig) {
+        require(base + palette.size() <= 65536, "Too many joint matrices.");
+        model.bones.insert(model.bones.end(), palette.begin(), palette.end());
+    }
     for (size_t j = 0; j < count; ++j) {
+        Influence influence{};
         size_t i = mesh.indices ? cgltf_accessor_read_index(mesh.indices, j) : j;
         Vertex v{};
         if (uv)
@@ -162,6 +168,10 @@ void append(Images& images, Model& model, const cgltf_node& node, const cgltf_pr
             }
             require(total > .0001f, "Empty skin weights.");
             world *= 1 / total;
+            influence = {v.position,
+                         unsigned(model.parts.size()),
+                         {base + ids[0], base + ids[1], base + ids[2], base + ids[3]},
+                         {ws[0] / total, ws[1] / total, ws[2] / total, ws[3] / total}};
             normals = XMMatrixTranspose(XMMatrixInverse(nullptr, world));
         }
         auto p = XMVector3TransformCoord(XMLoadFloat3(&v.position), world);
@@ -171,6 +181,8 @@ void append(Images& images, Model& model, const cgltf_node& node, const cgltf_pr
             require(i < normal->count && cgltf_accessor_read_float(normal, i, &v.normal.x, 3), "Invalid normal.");
             XMStoreFloat3(&v.normal, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&v.normal), normals)));
         }
+        if (model.captureRig)
+            model.influences.push_back(influence);
         model.vertices.push_back(v);
         if (!normal && j % 3 == 2) {
             auto* tri = model.vertices.data() + model.vertices.size() - 3;
@@ -287,7 +299,9 @@ Model importScene(const std::filesystem::path& path) {
                 append(images, target, n, n.mesh->primitives[j]);
         }
     };
+    model.captureRig = data->skins_count > 0 && data->animations_count > 0;
     collect(model);
+    model.bones.clear();
     require(!model.parts.empty(), "No visible mesh nodes.");
     if (data->animations_count) {
         auto& clip = data->animations[0];
@@ -300,13 +314,39 @@ Model importScene(const std::filesystem::path& path) {
         require(samples <= 6000000 / model.vertices.size(), "Animation exceeds 6M baked vertex budget.");
         model.frames.reserve(samples * model.vertices.size());
         Model frame;
+        frame.captureRig = model.captureRig;
+        std::vector<cgltf_node> rest(data->nodes, data->nodes + data->nodes_count);
         for (size_t k = 0; k < samples; ++k) {
             sampleClip(clip, model.duration * float(k) / float(samples - 1));
             frame.parts.clear();
             frame.vertices.clear();
+            frame.bones.clear();
+            frame.influences.clear();
             collect(frame);
+            require(model.bones.size() + frame.bones.size() <= 2000000, "Palette cache limit.");
+            model.bones.insert(model.bones.end(), frame.bones.begin(), frame.bones.end());
             model.frames.insert(model.frames.end(), frame.vertices.begin(), frame.vertices.end());
         }
+        if (!model.bones.empty() && data->animations_count > 1) {
+            auto& other = data->animations[1];
+            float duration = 0;
+            for (size_t j = 0; j < other.channels_count; j++) {
+                auto input = other.channels[j].sampler->input;
+                duration = std::max(duration, keyTime(input, input->count - 1));
+            }
+            std::copy(rest.begin(), rest.end(), data->nodes);
+            for (size_t k = 0; k < samples; k++) {
+                sampleClip(other, duration * float(k) / float(samples - 1));
+                frame.parts.clear();
+                frame.vertices.clear();
+                frame.bones.clear();
+                frame.influences.clear();
+                collect(frame);
+                model.second.insert(model.second.end(), frame.bones.begin(), frame.bones.end());
+            }
+        }
+        if (model.bones.empty())
+            model.influences.clear();
     }
     return model;
 }
