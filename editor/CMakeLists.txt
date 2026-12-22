@@ -50,7 +50,7 @@ engine_compile_shader_set(EngineEditor shaders/editor/EditorUI.hlsl editor)
 
 if(WIN32)
     set(IMGUI_DIR "${PROJECT_SOURCE_DIR}/third_party/imgui")
-    add_executable(ArcglassStudio studio/Studio.cpp studio/Scene.cpp
+    add_executable(ArcglassStudio studio/Studio.cpp studio/Scene.cpp studio/Project.cpp
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
         ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
         ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx12.cpp)

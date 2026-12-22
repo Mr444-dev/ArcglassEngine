@@ -73,6 +73,14 @@ for j in range(12):
 for j in range(3):
     radius=2.15+j*.25
     part('Azimuth hoop', [2,1,3][j],[0,1.76,-1.47],[(radius-.035,-.04),(radius,-.04),(radius,.04),(radius-.035,.04),(radius-.035,-.04)],pi/2,120)
+groups={}
+for i,node in enumerate(scene['nodes']):
+    key='01   Platform' if i<10 else '02   Optical assembly' if i<24 else '03   Guide lights' if i<36 else '04   Azimuth rings'
+    groups.setdefault(key,[]).append(i)
+scene['scenes'][0]['nodes']=[]
+for key,children in groups.items():
+    scene['scenes'][0]['nodes'].append(len(scene['nodes']))
+    scene['nodes'].append(dict(name=key,children=children))
 scene['buffers']=[dict(byteLength=len(blob))]
 data=json.dumps(scene,separators=(',',':')).encode()
 data+=b' '*(-len(data)%4)

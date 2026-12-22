@@ -7,13 +7,78 @@
 
 #include "third_party/cgltf/cgltf.h"
 
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_HDR
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_MAX_DIMENSIONS 8192
+#include <unordered_map>
+
+#include "third_party/stb/stb_image.h"
 using namespace DirectX;
 namespace {
 void require(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);
 }
-void append(Model& model, const cgltf_node& node, const cgltf_primitive& mesh) {
+std::vector<unsigned char> readImage(const std::filesystem::path& file) {
+    auto n = std::filesystem::file_size(file);
+    require(n > 0 && n <= 64 * 1024 * 1024, "Invalid image size.");
+    std::vector<unsigned char> bytes(n);
+    require(bool(std::ifstream(file, std::ios::binary).read((char*)bytes.data(), n)), "Cannot read image.");
+    return bytes;
+}
+unsigned decode(Model& model, const unsigned char* data, int n, bool hdr) {
+    int w, h, c;
+    require(stbi_info_from_memory(data, n, &w, &h, &c) && w > 0 && h > 0 && w <= 8192 && h <= 8192 &&
+                size_t(w) * h + model.atlas.size() + 1 <= 25165824,
+            "Image invalid or exceeds texture budget.");
+    auto start = unsigned(model.atlas.size());
+    size_t count = size_t(w) * h;
+    std::unique_ptr<void, decltype(&stbi_image_free)> pixels(hdr ? (void*)stbi_loadf_from_memory(data, n, &w, &h, &c, 4)
+                                                                 : (void*)stbi_load_from_memory(data, n, &w, &h, &c, 4),
+                                                             stbi_image_free);
+    require(bool(pixels), "Unsupported image format.");
+    model.atlas.resize(start + count + 1);
+    model.atlas[start] = {float(w), float(h), 0, 0};
+    for (size_t i = 0; i < count; i++) {
+        auto a = static_cast<unsigned char*>(pixels.get()) + 4 * i;
+        model.atlas[start + i + 1] = hdr ? XMFLOAT4(static_cast<float*>(pixels.get()) + 4 * i)
+                                         : XMFLOAT4(a[0] / 255.f, a[1] / 255.f, a[2] / 255.f, a[3] / 255.f);
+    }
+    return start;
+}
+struct Images {
+    std::filesystem::path dir;
+    std::unordered_map<const cgltf_image*, unsigned> cache;
+    unsigned get(Model& m, const cgltf_texture_view& v) {
+        if (!v.texture)
+            return 0;
+        auto im = v.texture->image;
+        if (!im || v.texcoord != 0 || v.has_transform) {
+            m.unsupportedMaps++;
+            return 0;
+        }
+        if (cache.contains(im))
+            return cache.at(im);
+        if (auto b = im->buffer_view) {
+            auto data = cgltf_buffer_view_data(b);
+            require(data && b->size <= 64000000, "Invalid image view.");
+            return cache[im] = decode(m, data, int(b->size), false);
+        }
+        std::string uri = im->uri ? im->uri : "";
+        if (uri.empty() || uri.find_first_of("/\\:%") != std::string::npos) {
+            m.unsupportedMaps++;
+            return 0;
+        }
+        auto path = dir / uri;
+        require(std::filesystem::canonical(path).parent_path() == std::filesystem::canonical(dir),
+                "Image outside model directory.");
+        auto bytes = readImage(path);
+        return cache[im] = decode(m, bytes.data(), int(bytes.size()), false);
+    }
+};
+void append(Images& images, Model& model, const cgltf_node& node, const cgltf_primitive& mesh) {
     require(mesh.type == cgltf_primitive_type_triangles && !node.skin && !mesh.targets_count &&
                 !mesh.has_draco_mesh_compression,
             "Only static uncompressed triangles are supported.");
@@ -29,8 +94,19 @@ void append(Model& model, const cgltf_node& node, const cgltf_primitive& mesh) {
     float det = XMVectorGetX(XMMatrixDeterminant(world));
     require(std::isfinite(det) && std::abs(det) > 1e-14f, "Singular node transform.");
     auto normals = XMMatrixTranspose(XMMatrixInverse(nullptr, world));
+    auto uv = cgltf_find_accessor(&mesh, cgltf_attribute_type_texcoord, 0);
     Part part;
-    part.name = node.name ? node.name : node.mesh->name ? node.mesh->name : "Mesh";
+    for (auto parent = node.parent; parent; parent = parent->parent) {
+        if (parent->name)
+            require(strnlen(parent->name, 4097) <= 4096, "Group name too long.");
+        if (parent->name)
+            part.group = std::string(parent->name) + (part.group.empty() ? "" : " / " + part.group);
+        require(part.group.size() < 4096, "Node hierarchy too deep.");
+    }
+    require(model.parts.size() < 100000, "Scene exceeds 100,000 parts.");
+    const char* label = node.name ? node.name : node.mesh->name ? node.mesh->name : "Mesh";
+    require(strnlen(label, 8193) <= 8192, "Mesh name too long.");
+    part.name = label;
     part.first = static_cast<unsigned>(model.vertices.size());
     part.count = static_cast<unsigned>(count);
     if (auto mat = mesh.material) {
@@ -39,12 +115,19 @@ void append(Model& model, const cgltf_node& node, const cgltf_primitive& mesh) {
         std::copy_n(mat->emissive_factor, 3, part.surface.glow);
         part.surface.metal = p.metallic_factor;
         part.surface.rough = p.roughness_factor;
-        if (p.base_color_texture.texture || mat->normal_texture.texture || p.metallic_roughness_texture.texture)
-            ++model.unsupportedMaps;
+        if (uv)
+            part.emissive = images.get(model, mat->emissive_texture);
+        if (uv)
+            part.maps = {images.get(model, p.base_color_texture), images.get(model, p.metallic_roughness_texture),
+                         images.get(model, mat->normal_texture), images.get(model, mat->occlusion_texture)};
     }
     for (size_t j = 0; j < count; ++j) {
         size_t i = mesh.indices ? cgltf_accessor_read_index(mesh.indices, j) : j;
         Vertex v{};
+        if (uv)
+            require(i < uv->count && uv->type == cgltf_type_vec2 && cgltf_accessor_read_float(uv, i, &v.uv.x, 2) &&
+                        std::isfinite(v.uv.x) && std::isfinite(v.uv.y),
+                    "Invalid texture coordinates.");
         require(i < pos->count && cgltf_accessor_read_float(pos, i, &v.position.x, 3), "Invalid position.");
         auto p = XMVector3TransformCoord(XMLoadFloat3(&v.position), world);
         require(!XMVector3IsNaN(p) && !XMVector3IsInfinite(p), "Invalid vertex.");
@@ -104,6 +187,7 @@ Model importScene(const std::filesystem::path& path) {
                 cgltf_validate(raw) == cgltf_result_success,
             "Invalid geometry buffers.");
     Model model;
+    Images images{path.parent_path()};
     auto scene = data->scene ? data->scene : data->scenes_count ? data->scenes : nullptr;
     for (size_t i = 0; i < data->nodes_count; ++i) {
         auto& n = data->nodes[i];
@@ -116,8 +200,16 @@ Model importScene(const std::filesystem::path& path) {
             std::find(scene->nodes, scene->nodes + scene->nodes_count, root) == scene->nodes + scene->nodes_count)
             continue;
         for (size_t j = 0; j < n.mesh->primitives_count; ++j)
-            append(model, n, n.mesh->primitives[j]);
+            append(images, model, n, n.mesh->primitives[j]);
     }
     require(!model.parts.empty(), "No visible mesh nodes.");
     return model;
+}
+
+void setEnvironment(Model& m, const std::filesystem::path& file) {
+    auto bytes = readImage(file);
+    require(stbi_is_hdr_from_memory(bytes.data(), int(bytes.size())), "Expected Radiance HDR.");
+    if (m.environment)
+        m.atlas.resize(m.environment);
+    m.environment = decode(m, bytes.data(), int(bytes.size()), true);
 }

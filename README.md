@@ -8,11 +8,11 @@
 
 A C++20 and Direct3D 12 material editor. Import a static glTF model, select a mesh in the viewport, edit its GGX surface and inspect the GPU time for the scene.
 
-![Arcglass Studio running the Meridian telescope with the material inspector and GPU timeline](docs/screenshots/studio.png)
+![Arcglass Studio running the Meridian telescope with the material inspector and GPU timeline](docs/screenshots/studio-demo.gif)
 
 **[Launch on Windows](run_editor.bat)** · [Studio guide and raw GPU timings](docs/STUDIO.md) · [Editable Figma design](https://www.figma.com/design/yPLnvMFEwmxCIEtcFjq2hU?node-id=5-2)
 
-Meridian opens with 39 editable mesh parts and 23,360 triangles. Select the front lens, change roughness, then save an .agmat preset. The viewport uses material factors. Texture sampling is still open.
+Meridian opens with 39 editable mesh parts and 23,360 triangles. Select the front lens, change roughness, then save an .agmat preset. Drag the translation handles, load an HDR panorama and save the complete workspace as an .agscene snapshot. [Full resolution screenshot](docs/screenshots/studio.png) � [PBR support and limitations](docs/STUDIO.md#scene-data)
 
 ## Classic editor and runtime
 

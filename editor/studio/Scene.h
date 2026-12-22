@@ -7,6 +7,7 @@
 
 struct Vertex {
     DirectX::XMFLOAT3 position, normal;
+    DirectX::XMFLOAT2 uv{};
 };
 struct Material {
     float color[4]{1, 1, 1, 1};
@@ -14,7 +15,10 @@ struct Material {
     float metal = 1, rough = 1;
 };
 struct Part {
-    std::string name;
+    std::string name, group;
+    DirectX::XMUINT4 maps{};
+    DirectX::XMFLOAT3 center{}, extent{};
+    unsigned emissive{};
     unsigned first{}, count{};
     Material surface;
     DirectX::XMFLOAT3 offset{};
@@ -23,6 +27,15 @@ struct Part {
 struct Model {
     std::vector<Vertex> vertices;
     std::vector<Part> parts;
+    std::vector<DirectX::XMFLOAT4> atlas{{0, 0, 0, 0}};
+    unsigned environment{};
     unsigned unsupportedMaps{};
+    float view[4]{.77f, .32f, 2.22f, .65f};
+    unsigned active{};
+    bool shadows = true, dust = false;
 };
 Model importScene(const std::filesystem::path& path);
+
+void saveProject(const std::filesystem::path&, Model&);
+Model readProject(const std::filesystem::path&);
+void setEnvironment(Model&, const std::filesystem::path&);

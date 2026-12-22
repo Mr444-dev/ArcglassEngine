@@ -33,13 +33,16 @@ static void check(HRESULT hr) {
 }
 struct Constants {
     XMFLOAT4X4 vp;
-    XMFLOAT4 camera, base, glowMetal, settings, offset;
+    XMFLOAT4 camera, base, glowMetal, settings, offset, ground;
+    XMUINT4 maps, extra;
+    XMFLOAT4 footprints[3];
 };
 struct Renderer {
     ID3D12Device* dev;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> pipeline;
-    ComPtr<ID3D12Resource> mesh, depth, readback;
+    ComPtr<ID3D12Resource> mesh, depth, readback, atlas;
+    float floorY{};
     ComPtr<ID3D12DescriptorHeap> dsv, gui;
     ComPtr<ID3D12QueryHeap> times;
     UINT64 frequency{};
@@ -100,10 +103,12 @@ struct Renderer {
         check(dev->CreateQueryHeap(&q, IID_PPV_ARGS(&times)));
         check(device.GetDirectQueue()->GetTimestampFrequency(&frequency));
         readback = buffer(16, true);
-        D3D12_ROOT_PARAMETER param{};
+        D3D12_ROOT_PARAMETER params[2]{};
+        auto& param = params[0];
+        params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         param.Constants = {0, 0, sizeof(Constants) / 4};
-        D3D12_ROOT_SIGNATURE_DESC desc{1, &param, 0, nullptr,
+        D3D12_ROOT_SIGNATURE_DESC desc{2, params, 0, nullptr,
                                        D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         ComPtr<ID3DBlob> sig, vs, ps;
         check(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &sig, nullptr));
@@ -119,9 +124,10 @@ struct Renderer {
         compile("vs", "vs_5_1", vs.GetAddressOf());
         compile("ps", "ps_5_1", ps.GetAddressOf());
         D3D12_INPUT_ELEMENT_DESC layout[] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0},
-                                             {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12}};
+                                             {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12},
+                                             {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24}};
         D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
-        p.InputLayout = {layout, 2};
+        p.InputLayout = {layout, 3};
         p.pRootSignature = root.Get();
         p.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
         p.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
@@ -140,8 +146,37 @@ struct Renderer {
         p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         check(dev->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&pipeline)));
     }
+    void upload(const Model& next) {
+        auto n = next.atlas.size() * sizeof(XMFLOAT4);
+        auto resource = buffer(n);
+        void* data;
+        check(resource->Map(0, nullptr, &data));
+        memcpy(data, next.atlas.data(), n);
+        resource->Unmap(0, nullptr);
+        atlas = resource;
+    }
     void load(const fs::path& file) {
-        auto next = importScene(file);
+        if (file.extension() == ".hdr") {
+            Model staging;
+            staging.atlas = model.atlas;
+            staging.environment = model.environment;
+            setEnvironment(staging, file);
+            upload(staging);
+            model.atlas.swap(staging.atlas);
+            model.environment = staging.environment;
+            return;
+        }
+        auto next = file.extension() == ".agscene" ? readProject(file) : importScene(file);
+        for (auto& part : next.parts) {
+            auto lo = XMLoadFloat3(&next.vertices[part.first].position), hi = lo;
+            for (unsigned j = 0; j < part.count; j++) {
+                auto point = XMLoadFloat3(&next.vertices[part.first + j].position);
+                lo = XMVectorMin(lo, point);
+                hi = XMVectorMax(hi, point);
+            }
+            XMStoreFloat3(&part.extent, (hi - lo) * .5f);
+            XMStoreFloat3(&part.center, (lo + hi) * .5f);
+        }
         auto size = next.vertices.size() * sizeof(Vertex);
         auto gpu = buffer(size);
         void* dst = nullptr;
@@ -154,6 +189,9 @@ struct Renderer {
             lo = XMVectorMin(lo, x);
             hi = XMVectorMax(hi, x);
         }
+        upload(next);
+        floorY = XMVectorGetY(lo);
+        cameraReady = false;
         XMStoreFloat3(&center, (lo + hi) * .5f);
         radius = std::max(.001f, XMVectorGetX(XMVector3Length(hi - lo)) * .5f);
         model = std::move(next);
@@ -207,6 +245,24 @@ struct Renderer {
         lastVP = k.vp;
         cameraReady = true;
         // A far depth triangle supplies the studio backdrop inside the scene scissor.
+        c->SetGraphicsRootShaderResourceView(1, atlas->GetGPUVirtualAddress());
+        k.ground = {center.x, floorY, center.z, model.shadows ? radius : 0};
+        k.offset = {yaw, pitch, 0, 0};
+        k.settings.z = exposure;
+        k.maps.w = model.environment;
+        k.extra.x = model.environment;
+        k.extra.z = model.dust ? 1 : 0;
+        k.extra.w = unsigned(GetTime() * 1000);
+        for (auto& p : model.parts) {
+            if (!p.visible)
+                continue;
+            float lift = std::max(0.f, p.center.y + p.offset.y - p.extent.y - floorY);
+            float width = std::max(p.extent.x, p.extent.z);
+            XMFLOAT4 candidate{p.center.x + p.offset.x, p.center.z + p.offset.z, width, expf(-9 * lift / radius)};
+            for (auto& spot : k.footprints)
+                if (spot.z * spot.w < candidate.z * candidate.w)
+                    std::swap(candidate, spot);
+        }
         k.settings.w = ratio;
         c->SetGraphicsRoot32BitConstants(0, sizeof(k) / 4, &k, 0);
         c->DrawInstanced(3, 1, 0, 0);
@@ -215,6 +271,8 @@ struct Renderer {
             if (!part.visible)
                 continue;
             auto& m = part.surface;
+            k.extra.y = part.emissive;
+            k.maps = part.maps;
             k.offset = {part.offset.x, part.offset.y, part.offset.z, 0};
             k.base = XMFLOAT4(m.color);
             k.glowMetal = {m.glow[0], m.glow[1], m.glow[2], m.metal};
@@ -267,14 +325,16 @@ void theme(const fs::path& dir) {
     c[ImGuiCol_Header] = c[ImGuiCol_ButtonActive] = {.06f, .30f, .29f, 1};
     c[ImGuiCol_HeaderHovered] = c[ImGuiCol_ButtonHovered] = c[ImGuiCol_FrameBgHovered] = {.15f, .31f, .34f, 1};
 }
-fs::path choose(HWND owner, bool save) {
+fs::path choose(HWND owner, bool save, bool project = false) {
     wchar_t file[32768]{};
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = owner;
     dialog.lpstrFile = file;
     dialog.nMaxFile = 32768;
-    dialog.lpstrFilter = save ? L"Arcglass Material\0*.agmat\0" : L"Model or material\0*.glb;*.gltf;*.agmat\0";
-    dialog.lpstrDefExt = save ? L"agmat" : L"glb";
+    dialog.lpstrFilter = project ? L"Arcglass Studio scene\0*.agscene\0"
+                         : save  ? L"Arcglass Material\0*.agmat\0"
+                                 : L"Scene, model, HDR or material\0*.glb;*.gltf;*.agmat;*.agscene;*.hdr\0";
+    dialog.lpstrDefExt = project ? L"agscene" : save ? L"agmat" : L"glb";
     dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog))
         return file;
@@ -313,6 +373,88 @@ struct Workspace {
     std::array<float, 120> history{};
     unsigned head = 0;
     ImGuiTextFilter filter;
+    bool showGizmo = true;
+    int axis = -1;
+    ImVec2 dragStart{}, direction{};
+    XMFLOAT3 initial{};
+    float units{};
+    bool manipulate(Renderer& r, D3D12_VIEWPORT vp) {
+        auto& p = r.model.parts[selected];
+        if (!r.cameraReady || !showGizmo || !p.visible) {
+            axis = -1;
+            return false;
+        }
+        auto project = [&](XMVECTOR point) {
+            auto clip = XMVector3TransformCoord(point, XMLoadFloat4x4(&r.lastVP));
+            return ImVec2(vp.TopLeftX + (XMVectorGetX(clip) + 1) * vp.Width * .5f,
+                          vp.TopLeftY + (1 - XMVectorGetY(clip)) * vp.Height * .5f);
+        };
+        auto world = XMLoadFloat3(&p.center) + XMLoadFloat3(&p.offset);
+        auto origin = project(world);
+        auto& io = GetIO();
+        auto draw = GetBackgroundDrawList();
+        draw->PushClipRect({vp.TopLeftX, vp.TopLeftY}, {vp.TopLeftX + vp.Width, vp.TopLeftY + vp.Height});
+        bool used = axis >= 0;
+        for (int i = 0; i < 3; i++) {
+            auto end = project(world + XMVectorSet(i == 0, i == 1, i == 2, 0) * r.radius * .1f);
+            float dx = end.x - origin.x, dy = end.y - origin.y, len = std::hypot(dx, dy);
+            if (len < .1f)
+                continue;
+            dx /= len;
+            dy /= len;
+            ImVec2 tip{origin.x + dx * 74, origin.y + dy * 74};
+            float mx = io.MousePos.x - origin.x, my = io.MousePos.y - origin.y, d = mx * dx + my * dy;
+            bool hover = d > 10 && d < 84 && std::abs(mx * dy - my * dx) < 9;
+            if (hover && IsMouseClicked(0) && !io.WantCaptureMouse && axis < 0) {
+                axis = i;
+                dragStart = io.MousePos;
+                initial = p.offset;
+                direction = {dx, dy};
+                units = r.radius * .1f / len;
+                used = true;
+            }
+            ImU32 color = hover || axis == i ? IM_COL32_WHITE
+                          : i == 0           ? IM_COL32(255, 104, 89, 255)
+                          : i == 1           ? IM_COL32(112, 236, 163, 255)
+                                             : IM_COL32(101, 179, 255, 255);
+            draw->AddLine(origin, tip, IM_COL32(8, 15, 24, 200), 6);
+            draw->AddLine(origin, tip, color, 3);
+            draw->AddCircleFilled(tip, 10, color);
+            draw->AddText({tip.x - 5, tip.y - 8}, IM_COL32(15, 21, 30, 255), i == 0 ? "X" : i == 1 ? "Y" : "Z");
+        }
+        draw->PopClipRect();
+        if (axis >= 0) {
+            float delta =
+                ((io.MousePos.x - dragStart.x) * direction.x + (io.MousePos.y - dragStart.y) * direction.y) * units;
+            p.offset = initial;
+            if (axis == 0)
+                p.offset.x += delta;
+            if (axis == 1)
+                p.offset.y += delta;
+            if (axis == 2)
+                p.offset.z += delta;
+            if (IsMouseReleased(0) || !io.MouseDown[0])
+                axis = -1;
+        }
+        return used;
+    }
+    void save(Renderer& r, const fs::path& file) {
+        if (file.empty())
+            return;
+        auto& m = r.model;
+        m.active = selected;
+        m.view[0] = yaw;
+        m.view[1] = pitch;
+        m.view[2] = zoom;
+        m.view[3] = exposure;
+        try {
+            saveProject(file, m);
+            message = "Scene saved";
+            name = file.filename().string();
+        } catch (const std::exception& e) {
+            message = e.what();
+        }
+    }
     void open(Renderer& r, fs::path file) {
         if (file.empty())
             return;
@@ -323,11 +465,19 @@ struct Workspace {
                 return;
             }
             r.load(file);
-            selected = 0;
-            original = r.model.parts.front().surface;
+            if (file.extension() == ".hdr") {
+                message = "HDR environment loaded";
+                return;
+            }
+            selected = int(r.model.active);
+            yaw = r.model.view[0];
+            pitch = r.model.view[1];
+            zoom = r.model.view[2];
+            exposure = r.model.view[3];
+            original = r.model.parts[selected].surface;
             filter.Clear();
             name = file.filename().string();
-            message = r.model.unsupportedMaps ? "Factor preview only. Texture maps omitted." : "";
+            message = r.model.unsupportedMaps ? "Some texture coordinates or images are unsupported." : "";
         } catch (const std::exception& e) {
             message = e.what();
         }
@@ -347,21 +497,28 @@ struct Workspace {
         SameLine(125);
         TextColored(dim, "/");
         SameLine();
-        TextUnformatted(name.c_str());
-        if (w > 900) {
-            SameLine(w * .46f);
-            TextColored(mint, "Material studio");
+        TextUnformatted(name.substr(0, 20).c_str());
+        if (w > 1080) {
+            SameLine(w * .36f);
+            Checkbox("Gizmo", &showGizmo);
+            SameLine();
+            Checkbox("Ground shadow", &r.model.shadows);
+            SameLine();
+            Checkbox("Dust", &r.model.dust);
         }
-        SameLine(std::max(260.f, w - 156));
+        SameLine(std::max(220.f, w - 285));
+        if (Button("Save scene", {125, 30}))
+            save(r, choose(hwnd, true, true));
+        SameLine();
         PushStyleColor(ImGuiCol_Button, ImVec4(.045f, .35f, .31f, 1));
-        if (Button("Import file", {140, 30}))
+        if (Button("Open / Import", {140, 30}))
             open(r, choose(hwnd, false));
         PopStyleColor();
         End();
         auto& parts = r.model.parts;
         if (left) {
             panel("Outliner", 0, 59, left - 1, h - 59);
-            TextColored(dim, "SCENE OBJECTS");
+            TextColored(dim, "HIERARCHY");
             SameLine(left - 65);
             TextColored(mint, "%zu", parts.size());
             SetNextItemWidth(-1);
@@ -369,23 +526,37 @@ struct Workspace {
                 filter.Build();
             Separator();
             BeginChild("Nodes");
-            ImGuiListClipper clipper;
-            std::vector<int> rows;
-            for (int i = 0; i < int(parts.size()); ++i)
-                if (filter.PassFilter(parts[i].name.c_str()))
-                    rows.push_back(i);
-            clipper.Begin(int(rows.size()));
-            while (clipper.Step())
-                for (int j = clipper.DisplayStart; j < clipper.DisplayEnd; j++) {
-                    int i = rows[j];
+            std::string group;
+            bool expanded = true;
+            for (int i = 0; i < int(parts.size()); ++i) {
+                auto& part = parts[i];
+                auto category = part.group.empty() ? std::string("Scene root") : part.group;
+                if (!filter.PassFilter(part.name.c_str()))
+                    continue;
+                if (category != group) {
+                    group = category;
                     PushID(i);
-                    if (Selectable(std::format("{:02}    {}", i + 1, parts[i].name).c_str(), selected == i, 0,
-                                   {0, 24})) {
-                        selected = i;
-                        original = parts[i].surface;
-                    }
+                    expanded = CollapsingHeader(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
                     PopID();
                 }
+                if (!expanded && !filter.IsActive())
+                    continue;
+                PushID(i);
+                auto cursor = GetCursorScreenPos();
+                if (Selectable("##mesh", selected == i, 0, {0, 22})) {
+                    selected = i;
+                    original = part.surface;
+                }
+                auto* draw = GetWindowDrawList();
+                ImVec2 c{cursor.x + 14, cursor.y + 11};
+                auto ink = part.visible ? IM_COL32(102, 219, 196, 255) : IM_COL32(92, 99, 110, 255);
+                draw->AddNgon(c, 7, ink, 6, 1.5f);
+                draw->AddLine({c.x - 6, c.y - 3}, c, ink);
+                draw->AddLine({c.x + 6, c.y - 3}, c, ink);
+                draw->AddLine(c, {c.x, c.y + 7}, ink);
+                draw->AddText({cursor.x + 32, cursor.y + 3}, part.visible ? IM_COL32_WHITE : ink, part.name.c_str());
+                PopID();
+            }
             EndChild();
             End();
         }
@@ -404,15 +575,18 @@ struct Workspace {
             auto& part = parts[selected];
             if (previous != selected)
                 original = part.surface;
-            TextUnformatted(part.name.c_str());
+            TextWrapped("%s", part.name.c_str());
             TextColored(dim, "%u triangles", part.count / 3);
             Checkbox("Visible", &part.visible);
-            TextColored(dim, "Position offset");
+            TextColored(dim, "World offset    /    X   Y   Z");
             SetNextItemWidth(-1);
             DragFloat3("##translation", &part.offset.x, r.radius * .002f, 0, 0, "%.2f");
             Separator();
             Spacing();
             TextColored(mint, "Surface  /  GGX");
+            if (part.maps.x || part.maps.y || part.maps.z || part.maps.w || part.emissive)
+                TextColored(dim, "%s%s%s%s%s", part.maps.x ? "Color  " : "", part.maps.y ? "MR  " : "",
+                            part.maps.z ? "Normal  " : "", part.maps.w ? "AO  " : "", part.emissive ? "Emission" : "");
             auto& m = part.surface;
             PushItemWidth(-1);
             TextColored(dim, "Base color");
@@ -442,7 +616,7 @@ struct Workspace {
             }
             Separator();
             TextColored(dim, "Exposure");
-            SliderFloat("##EV", &exposure, .2f, 3);
+            SliderFloat("##EV", &exposure, .2f, 3, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             PopItemWidth();
             if (Button("Reset camera")) {
                 yaw = .77f;
@@ -463,8 +637,9 @@ struct Workspace {
             End();
         }
         auto& io = GetIO();
-        if (!io.WantCaptureMouse && io.MousePos.x > left && io.MousePos.x < w - right && io.MousePos.y > 59 &&
-            io.MousePos.y < 59 + height) {
+        bool moving = manipulate(r, {left, 59, mid, height, 0, 1});
+        if (!moving && !io.WantCaptureMouse && io.MousePos.x > left && io.MousePos.x < w - right &&
+            io.MousePos.y > 59 && io.MousePos.y < 59 + height) {
             if (IsMouseReleased(0) && io.MouseDragMaxDistanceSqr[0] < 16) {
                 int hit = r.pick((io.MousePos.x - left) * 2 / mid - 1, 1 - (io.MousePos.y - 59) * 2 / height);
                 if (hit >= 0 && hit != selected) {
@@ -486,6 +661,55 @@ struct Workspace {
     }
 };
 } // namespace
+void verifyStudio(Renderer& r, Workspace& ui, const fs::path& input) {
+    auto require = [](bool ok, const char* why) {
+        if (!ok)
+            throw std::runtime_error(why);
+    };
+    auto dir = fs::temp_directory_path() / ("ArcglassVerify" + std::to_string(GetCurrentProcessId()));
+    require(fs::create_directory(dir), "Cannot create verification folder");
+    auto scene = dir / "roundtrip.agscene", material = dir / "surface.agmat", hdr = dir / "environment.hdr";
+    r.load(input);
+    ui.selected = int(r.model.parts.size()) - 1;
+    auto& p = r.model.parts.back();
+    p.surface.rough = .237f;
+    preset(material, p.surface, true);
+    p.surface.rough = .9f;
+    ui.open(r, material);
+    require(p.surface.rough == .237f, "Preset mismatch");
+    std::ofstream(material) << "AGMAT1 1 0";
+    ui.open(r, material);
+    require(p.surface.rough == .237f && ui.message != "Material applied", "Truncated preset accepted");
+    std::ofstream(hdr, std::ios::binary) << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\nABCDEFGH";
+    r.load(hdr);
+    p.visible = false;
+    p.offset.x = 2.125f;
+    ui.yaw = 1.3f;
+    auto n = r.model.vertices.size(), a = r.model.atlas.size();
+    auto group = p.group;
+    auto map = p.maps.x;
+    ui.save(r, scene);
+    require(ui.message == "Scene saved", "Scene write failed");
+    ui.yaw = 0;
+    ui.selected = 0;
+    p.visible = true;
+    p.surface.rough = .8f;
+    ui.open(r, scene);
+    auto& q = r.model.parts.back();
+    require(ui.yaw == 1.3f && size_t(ui.selected) + 1 == r.model.parts.size() && !q.visible && q.offset.x == 2.125f &&
+                q.surface.rough == .237f && q.group == group && r.model.vertices.size() == n &&
+                r.model.atlas.size() == a && r.model.environment && q.maps.x == map,
+            "Scene mismatch");
+    fs::resize_file(scene, 12);
+    ui.open(r, scene);
+    require(!ui.message.empty() && r.model.vertices.size() == n && !r.model.parts.back().visible,
+            "Bad scene replaced active model");
+    fs::remove(scene);
+    fs::remove(material);
+    fs::remove(hdr);
+    fs::remove(dir);
+}
+
 int main(int argc, char** argv) try {
     Platform::Initialize();
     Platform::Window window;
@@ -511,8 +735,19 @@ int main(int argc, char** argv) try {
     renderer.load(dir / "Meridian.glb");
     Workspace workspace;
     workspace.original = renderer.model.parts.front().surface;
+    if (argc == 3 && std::string(argv[1]) == "--verify-studio") {
+        verifyStudio(renderer, workspace, fs::absolute(argv[2]));
+        return 0;
+    }
     bool capture = argc == 2 && std::string(argv[1]) == "--gpu-capture";
-    if (argc == 2 && !capture)
+    bool checkUI = argc == 2 && std::string(argv[1]) == "--verify-ui";
+    int step = 0;
+    bool tour = argc == 2 && std::string(argv[1]) == "--tour";
+    if (tour) {
+        workspace.showGizmo = false;
+        renderer.model.dust = true;
+    }
+    if (argc == 2 && !capture && !tour && !checkUI)
         workspace.open(renderer, fs::absolute(argv[1]));
     IMGUI_CHECKVERSION();
     CreateContext();
@@ -541,8 +776,31 @@ int main(int argc, char** argv) try {
         renderer.resize(desc.width, desc.height);
         ImGui_ImplDX12_NewFrame();
         ImGui_ImplWin32_NewFrame();
+        if (checkUI) {
+            // Exercise the default 1440 x 900 layout without moving the system cursor.
+            auto& io = GetIO();
+            io.ConfigInputTrickleEventQueue = false;
+            io.AddFocusEvent(true);
+            if (step < 7)
+                io.AddMousePosEvent(step < 4 ? 763.f : 802.f, 606.f);
+            else
+                io.AddMousePosEvent(step < 13 ? 85.f : 1160.f, step < 6 ? 256.f : 564.f);
+            io.AddMouseButtonEvent(0, step == 3 || step == 4 || step == 10 || step == 15);
+        }
         NewFrame();
+        if (tour)
+            workspace.yaw = .77f + float(GetTime()) * .42f;
         auto vp = workspace.ui(hwnd, renderer, float(desc.width), float(desc.height));
+        if (checkUI && ++step == 19) {
+            if (renderer.model.parts.front().offset.x <= 0)
+                throw std::runtime_error("X handle missed");
+            if (workspace.selected == 0)
+                throw std::runtime_error("Hierarchy click missed");
+            if (renderer.model.parts[workspace.selected].surface.rough != .24f)
+                throw std::runtime_error("Copper click missed");
+            EndFrame();
+            break;
+        }
         Render();
         auto target = swap->GetCurrentBackBuffer();
         list->Reset(nullptr);
