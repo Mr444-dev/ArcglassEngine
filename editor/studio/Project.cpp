@@ -42,9 +42,10 @@ struct Archive {
         bytes(v.data(), length);
     }
     void process(Model& m) {
-        unsigned id = 0x31475341;
+        unsigned id = 0x32475341;
         scalar(id);
-        valid(id == 0x31475341);
+        valid(id == 0x31475341 || id == 0x32475341);
+        bool modern = id == 0x32475341;
         array(m.vertices, 6000000);
         array(m.atlas, 25165824);
         valid(!m.vertices.empty() && !m.atlas.empty());
@@ -84,6 +85,19 @@ struct Archive {
             next += p.count;
             scalar(p.surface);
             scalar(p.offset);
+            if (modern) {
+                scalar(p.rotation);
+                scalar(p.scale);
+                scalar(p.tiling);
+                scalar(p.normalStrength);
+                scalar(p.emissionGain);
+                for (float a : {p.rotation.x, p.rotation.y, p.rotation.z})
+                    valid(std::isfinite(a));
+                for (float a : {p.scale.x, p.scale.y, p.scale.z})
+                    valid(a >= .01f && a <= 100);
+                valid(p.tiling >= .1f && p.tiling <= 16 && p.normalStrength >= 0 && p.normalStrength <= 3 &&
+                      p.emissionGain >= 0 && p.emissionGain <= 12);
+            }
             scalar(p.maps);
             scalar(p.emissive);
             map(p.emissive);
@@ -102,6 +116,22 @@ struct Archive {
             valid(std::isfinite(p.surface.metal) && std::isfinite(p.surface.rough));
         }
         valid(next == m.vertices.size());
+        if (modern) {
+            scalar(m.sparks);
+            scalar(m.speed);
+            scalar(m.duration);
+            scalar(m.time);
+            unsigned play = m.playing;
+            scalar(play);
+            m.playing = play != 0;
+            valid(m.sparks <= 4096 && m.speed >= .1f && m.speed <= 4 && m.duration >= 0 && m.duration <= 120 &&
+                  m.time >= 0 && m.time <= m.duration);
+            array(m.frames, 6000000);
+            valid(m.frames.size() % next == 0 &&
+                  ((m.frames.empty() && m.duration == 0) || (m.duration > 0 && m.frames.size() / next >= 2)));
+            for (auto& v : m.frames)
+                valid(std::isfinite(v.position.x) && std::isfinite(v.position.y) && std::isfinite(v.position.z));
+        }
         if (in) {
             valid(remaining == 0);
             for (auto& v : m.vertices)

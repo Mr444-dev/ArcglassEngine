@@ -4,9 +4,21 @@ cbuffer Scene : register(b0) {
     float4 base;
     float4 emissionMetal;
     float4 settings;
-    float4 offset; float4 ground; uint4 maps,extra; float4 footprints[3];
+    float4 offset; float4 ground; uint4 maps,extra; float4 footprints[2];
 };
 
+cbuffer Lighting : register(b1) { row_major float4x4 lightVP; float4 emitter; };
+Texture2D<float> depthMap : register(t1);
+float visibility(float3 p){
+    if(ground.w<=0)return 1;
+    float3 q=mul(float4(p,1),lightVP).xyz;
+    float2 st=q.xy*float2(.5,-.5)+.5;
+    if(any(st<.001)||any(st>.999)||q.z<0||q.z>1)return 1;
+    float sum=0;
+    [unroll]for(int y=-1;y<=1;y++)[unroll]for(int x=-1;x<=1;x++)
+        sum+=q.z-.00012<=depthMap.Load(int3(int2(st*2048)+int2(x,y),0))?1:0;
+    return sum/9;
+}
 ByteAddressBuffer atlas : register(t0);
 float4 readPixel(uint i){ return asfloat(atlas.Load4(16*i)); }
 float4 sampleMap(uint start,float2 uv){
@@ -24,7 +36,7 @@ float3 panorama(uint index,float3 dir){
 }
 struct V { float2 uv:TEXCOORD; float4 clip:SV_POSITION; float3 world:POSITION; float3 normal:NORMAL; };
 V vs(float3 p:POSITION,float3 n:NORMAL,float2 tex:TEXCOORD,uint id:SV_VertexID) {
-    V v; v.uv=tex;
+    V v; v.uv=tex*footprints[0].x;
     p+=offset.xyz;
     v.clip=mul(float4(p,1),vp); v.world=p; v.normal=n;
     if(settings.w>0) {
@@ -44,6 +56,16 @@ float3 brdf(float3 N,float3 V,float3 L,float3 f0,float rough,float metal,float3 
     float g=nv*nl/((nv*(1-k)+k)*(nl*(1-k)+k));
     float3 f=f0+(1-f0)*pow(1-vh,5);
     return ((1-f)*(1-metal)*albedo/3.141593 + d*g*f/max(4*nv*nl,.0001))*nl;
+}
+float3 integrate(float3 axis,float spread){
+    float3 t=normalize(cross(abs(axis.y)<.98?float3(0,1,0):float3(1,0,0),axis));
+    float3 b=cross(axis,t),result=0;
+    [loop] for(int i=0;i<16;++i){
+        float a=i*2.399963, u=(i+.5)/16;
+        float3 d=normalize(axis*sqrt(1-u)+spread*sqrt(u)*(t*cos(a)+b*sin(a)));
+        result+=panorama(extra.x,d);
+    }
+    return result/16;
 }
 float4 ps(V v):SV_TARGET {
     if(settings.w>0){
@@ -68,12 +90,12 @@ float4 ps(V v):SV_TARGET {
             float2 d=(camera.xz+ray.xz*t-ground.xz)/ground.w;
             float3 floorCol=lerp(float3(.14,.17,.22),sky,smoothstep(.72,2,length(d)));
             float shade=0;
-            [unroll] for(int i=0;i<3;i++){
+            [unroll] for(int i=0;i<2;i++){
                 float4 spot=footprints[i];
                 float dist=length(camera.xz+ray.xz*t-spot.xy)/max(.0001,spot.z);
                 shade=max(shade,spot.w*(1-smoothstep(.55,1.35,dist)));
             }
-            if(t>0)sky=floorCol*(1-.76*shade);
+            if(t>0)sky=floorCol*(1-.46*shade)*lerp(.42,1,visibility(camera.xyz+t*ray));
         }
         if(extra.z){
             float time=extra.w*.001;
@@ -94,7 +116,7 @@ float4 ps(V v):SV_TARGET {
         float3 T=a*ddx(v.uv.x)+b*ddy(v.uv.x);
         float3 B=a*ddx(v.uv.y)+b*ddy(v.uv.y);
         float3 bump=sampleMap(maps.z,v.uv).xyz*2-1;
-        float scale=rsqrt(max(1e-16,max(dot(T,T),dot(B,B))));
+        bump.xy*=footprints[0].y;float scale=rsqrt(max(1e-16,max(dot(T,T),dot(B,B))));
         N=normalize(N*bump.z+(T*bump.x+B*bump.y)*scale);
     }
     float3 f0=lerp(.04,albedo,metal);
@@ -103,15 +125,31 @@ float4 ps(V v):SV_TARGET {
     float3 r=reflect(-eye,N);
     float3 env=lerp(float3(.055,.042,.065),float3(.45,.65,.95),saturate(r.y*.7+.4));
     env+=float3(1,.64,.34)*pow(saturate(1-abs(r.y-.15)),18)*(1-rough)*2;
-    if(extra.x>0)env=lerp(panorama(extra.x,r),panorama(extra.x,N),rough*rough);
-    float3 c=brdf(N,eye,key,f0,rough,metal,albedo)*float3(4.5,3.8,3.2);
+    if(extra.x>0)env=integrate(r,rough*rough);
+    float3 c=brdf(N,eye,key,f0,rough,metal,albedo)*float3(4.5,3.8,3.2)*visibility(v.world);
     c+=brdf(N,eye,rim,f0,rough,metal,albedo)*float3(1.7,3.4,5.5);
     c+=env*(f0+(1-f0)*pow(1-saturate(dot(N,eye)),5))*(1-.65*rough);
-    c+=albedo*(1-metal)*(.15+.15*N.y);
+    if(extra.x)c+=albedo*(1-metal)*integrate(N,1);else c+=albedo*(1-metal)*(.15+.15*N.y);
     c*=sampleMap(maps.w,v.uv).r;
-    c+=emissionMetal.rgb*2*pow(sampleMap(extra.y,v.uv).rgb,2.2);
+    c+=emissionMetal.rgb*footprints[0].z*pow(sampleMap(extra.y,v.uv).rgb,2.2);
     c+=settings.y*float3(.06,.68,.54)*pow(1-saturate(dot(N,eye)),3);
     c*=settings.z;
     c=saturate((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14));
     return float4(pow(c,1/2.2),1);
+}
+
+struct Spark {float4 clip:SV_POSITION;float3 uv:TEXCOORD;};
+Spark sparkVS(uint id:SV_VertexID,uint instance:SV_InstanceID){
+    Spark o;
+    float2 corner=float2(id==1||id==4||id==5?1:-1,id==2||id==3||id==5?1:-1);
+    float h=frac(float(instance)*.618034), life=frac(settings.x*(.24+.19*h)+instance*.337);
+    float a=instance*2.4+life*3;
+    float3 pos=emitter.xyz+emitter.w*float3(cos(a)*(.45+.43*h),life*1.6-.62,sin(a)*(.45+.43*h));
+    o.clip=mul(float4(pos,1),vp);
+    o.clip.xy+=corner*float2(1/settings.y,1)*emitter.w*.019;
+    o.uv=float3(corner,sin(life*3.14159));return o;
+}
+float4 sparkPS(Spark v):SV_TARGET{
+    float d=dot(v.uv.xy,v.uv.xy);
+    return float4(float3(1,.52,.17)*v.uv.z*(exp(-d*20)+.2*exp(-d*4)),0);
 }

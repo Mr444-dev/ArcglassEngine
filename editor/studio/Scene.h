@@ -22,6 +22,8 @@ struct Part {
     unsigned first{}, count{};
     Material surface;
     DirectX::XMFLOAT3 offset{};
+    DirectX::XMFLOAT3 rotation{}, scale{1, 1, 1};
+    float tiling = 1, normalStrength = 1, emissionGain = 2;
     bool visible = true;
 };
 struct Model {
@@ -32,6 +34,11 @@ struct Model {
     unsigned unsupportedMaps{};
     float view[4]{.77f, .32f, 2.22f, .65f};
     unsigned active{};
+    std::vector<Vertex> frames;
+    float duration{}, time{};
+    bool playing = true;
+    unsigned sparks = 0;
+    float speed = 1;
     bool shadows = true, dust = false;
 };
 Model importScene(const std::filesystem::path& path);

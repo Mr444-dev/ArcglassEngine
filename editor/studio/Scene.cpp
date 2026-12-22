@@ -79,9 +79,8 @@ struct Images {
     }
 };
 void append(Images& images, Model& model, const cgltf_node& node, const cgltf_primitive& mesh) {
-    require(mesh.type == cgltf_primitive_type_triangles && !node.skin && !mesh.targets_count &&
-                !mesh.has_draco_mesh_compression,
-            "Only static uncompressed triangles are supported.");
+    require(mesh.type == cgltf_primitive_type_triangles && !mesh.targets_count && !mesh.has_draco_mesh_compression,
+            "Only uncompressed triangles are supported.");
     auto pos = cgltf_find_accessor(&mesh, cgltf_attribute_type_position, 0);
     auto normal = cgltf_find_accessor(&mesh, cgltf_attribute_type_normal, 0);
     require(pos && pos->type == cgltf_type_vec3 && (!normal || normal->type == cgltf_type_vec3),
@@ -95,6 +94,25 @@ void append(Images& images, Model& model, const cgltf_node& node, const cgltf_pr
     require(std::isfinite(det) && std::abs(det) > 1e-14f, "Singular node transform.");
     auto normals = XMMatrixTranspose(XMMatrixInverse(nullptr, world));
     auto uv = cgltf_find_accessor(&mesh, cgltf_attribute_type_texcoord, 0);
+    std::vector<XMFLOAT4X4> palette;
+    auto joints = cgltf_find_accessor(&mesh, cgltf_attribute_type_joints, 0);
+    auto weights = cgltf_find_accessor(&mesh, cgltf_attribute_type_weights, 0);
+    if (auto skin = node.skin) {
+        require(joints && weights && joints->type == cgltf_type_vec4 && weights->type == cgltf_type_vec4 &&
+                    skin->joints_count <= 1024 && !cgltf_find_accessor(&mesh, cgltf_attribute_type_joints, 1),
+                "Expected four skin influences.");
+        palette.resize(skin->joints_count);
+        for (size_t k = 0; k < palette.size(); ++k) {
+            XMFLOAT4X4 bind, transform;
+            XMStoreFloat4x4(&bind, XMMatrixIdentity());
+            if (auto ib = skin->inverse_bind_matrices)
+                require(k < ib->count && ib->type == cgltf_type_mat4 &&
+                            cgltf_accessor_read_float(ib, k, &bind.m[0][0], 16),
+                        "Invalid inverse bind matrix.");
+            cgltf_node_transform_world(skin->joints[k], &transform.m[0][0]);
+            XMStoreFloat4x4(&palette[k], XMLoadFloat4x4(&bind) * XMLoadFloat4x4(&transform));
+        }
+    }
     Part part;
     for (auto parent = node.parent; parent; parent = parent->parent) {
         if (parent->name)
@@ -129,6 +147,23 @@ void append(Images& images, Model& model, const cgltf_node& node, const cgltf_pr
                         std::isfinite(v.uv.x) && std::isfinite(v.uv.y),
                     "Invalid texture coordinates.");
         require(i < pos->count && cgltf_accessor_read_float(pos, i, &v.position.x, 3), "Invalid position.");
+        if (node.skin) {
+            cgltf_uint ids[4];
+            float ws[4];
+            require(i < joints->count && i < weights->count && cgltf_accessor_read_uint(joints, i, ids, 4) &&
+                        cgltf_accessor_read_float(weights, i, ws, 4),
+                    "Invalid skin weights.");
+            world = XMMatrixIdentity() * 0.f;
+            float total = 0;
+            for (int k = 0; k < 4; k++) {
+                require(ids[k] < palette.size() && ws[k] >= 0 && ws[k] <= 1, "Invalid joint.");
+                world += XMLoadFloat4x4(&palette[ids[k]]) * ws[k];
+                total += ws[k];
+            }
+            require(total > .0001f, "Empty skin weights.");
+            world *= 1 / total;
+            normals = XMMatrixTranspose(XMMatrixInverse(nullptr, world));
+        }
         auto p = XMVector3TransformCoord(XMLoadFloat3(&v.position), world);
         require(!XMVector3IsNaN(p) && !XMVector3IsInfinite(p), "Invalid vertex.");
         XMStoreFloat3(&v.position, p);
@@ -146,6 +181,54 @@ void append(Images& images, Model& model, const cgltf_node& node, const cgltf_pr
         }
     }
     model.parts.push_back(std::move(part));
+}
+float keyTime(cgltf_accessor* input, size_t i) {
+    float t;
+    require(i < input->count && input->type == cgltf_type_scalar && cgltf_accessor_read_float(input, i, &t, 1) &&
+                std::isfinite(t) && t >= 0,
+            "Invalid keyframe.");
+    return t;
+}
+void sampleClip(cgltf_animation& clip, float time) {
+    for (size_t i = 0; i < clip.channels_count; i++) {
+        auto& ch = clip.channels[i];
+        auto& sampler = *ch.sampler;
+        auto input = sampler.input;
+        auto output = sampler.output;
+        auto node = ch.target_node;
+        bool rot = ch.target_path == cgltf_animation_path_type_rotation;
+        require(node && !node->has_matrix && sampler.interpolation != cgltf_interpolation_type_cubic_spline &&
+                    (rot || ch.target_path == cgltf_animation_path_type_translation ||
+                     ch.target_path == cgltf_animation_path_type_scale) &&
+                    output->type == (rot ? cgltf_type_vec4 : cgltf_type_vec3) && output->count == input->count,
+                "Expected linear or step TRS keys.");
+        size_t a = 0, b = input->count - 1;
+        while (b > a + 1) {
+            auto mid = (a + b) / 2;
+            if (keyTime(input, mid) <= time)
+                a = mid;
+            else
+                b = mid;
+        }
+        float start = keyTime(input, a), end = keyTime(input, b);
+        float f = end > start ? std::clamp((time - start) / (end - start), 0.f, 1.f) : 0.f;
+        if (sampler.interpolation == cgltf_interpolation_type_step && time < end)
+            f = 0;
+        XMFLOAT4 x{}, y{};
+        require(cgltf_accessor_read_float(output, a, &x.x, 4) && cgltf_accessor_read_float(output, b, &y.x, 4),
+                "Missing pose.");
+        auto u = XMLoadFloat4(&x), v = XMLoadFloat4(&y);
+        if (rot) {
+            XMFLOAT4 q;
+            XMStoreFloat4(&q, XMQuaternionNormalize(XMQuaternionSlerp(u, v, f)));
+            std::copy_n(&q.x, 4, node->rotation);
+        } else {
+            XMFLOAT3 t;
+            XMStoreFloat3(&t, XMVectorLerp(u, v, f));
+            std::copy_n(&t.x, 3,
+                        ch.target_path == cgltf_animation_path_type_translation ? node->translation : node->scale);
+        }
+    }
 }
 } // namespace
 Model importScene(const std::filesystem::path& path) {
@@ -189,20 +272,42 @@ Model importScene(const std::filesystem::path& path) {
     Model model;
     Images images{path.parent_path()};
     auto scene = data->scene ? data->scene : data->scenes_count ? data->scenes : nullptr;
-    for (size_t i = 0; i < data->nodes_count; ++i) {
-        auto& n = data->nodes[i];
-        if (!n.mesh)
-            continue;
-        auto root = &n;
-        while (root->parent)
-            root = root->parent;
-        if (scene &&
-            std::find(scene->nodes, scene->nodes + scene->nodes_count, root) == scene->nodes + scene->nodes_count)
-            continue;
-        for (size_t j = 0; j < n.mesh->primitives_count; ++j)
-            append(images, model, n, n.mesh->primitives[j]);
-    }
+    auto collect = [&](Model& target) {
+        for (size_t i = 0; i < data->nodes_count; ++i) {
+            auto& n = data->nodes[i];
+            if (!n.mesh)
+                continue;
+            auto root = &n;
+            while (root->parent)
+                root = root->parent;
+            if (scene &&
+                std::find(scene->nodes, scene->nodes + scene->nodes_count, root) == scene->nodes + scene->nodes_count)
+                continue;
+            for (size_t j = 0; j < n.mesh->primitives_count; ++j)
+                append(images, target, n, n.mesh->primitives[j]);
+        }
+    };
+    collect(model);
     require(!model.parts.empty(), "No visible mesh nodes.");
+    if (data->animations_count) {
+        auto& clip = data->animations[0];
+        for (size_t i = 0; i < clip.channels_count; i++) {
+            auto input = clip.channels[i].sampler->input;
+            model.duration = std::max(model.duration, keyTime(input, input->count - 1));
+        }
+        require(model.duration > 0 && model.duration <= 120, "Clip must be within 120 seconds.");
+        size_t samples = 1 + size_t(ceilf(model.duration * 30));
+        require(samples <= 6000000 / model.vertices.size(), "Animation exceeds 6M baked vertex budget.");
+        model.frames.reserve(samples * model.vertices.size());
+        Model frame;
+        for (size_t k = 0; k < samples; ++k) {
+            sampleClip(clip, model.duration * float(k) / float(samples - 1));
+            frame.parts.clear();
+            frame.vertices.clear();
+            collect(frame);
+            model.frames.insert(model.frames.end(), frame.vertices.begin(), frame.vertices.end());
+        }
+    }
     return model;
 }
 
