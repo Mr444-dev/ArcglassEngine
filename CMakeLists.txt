@@ -6,6 +6,10 @@ project(ArcglassEngine
 
 if(WIN32)
     enable_language(RC)
+    # Track icon changes even for generators that miss RC image dependencies.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/resources/Arcglass.ico")
+    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/resources/Arcglass.ico" ARCGLASS_ICON_HASH)
     configure_file(engine/platform/resources/Arcglass.rc.in ${CMAKE_CURRENT_BINARY_DIR}/ArcglassResources.rc @ONLY)
 endif()
 set(CMAKE_CXX_STANDARD 20)

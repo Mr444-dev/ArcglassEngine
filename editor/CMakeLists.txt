@@ -47,3 +47,20 @@ endif()
 target_set_compiler_warnings(EngineEditor)
 
 engine_compile_shader_set(EngineEditor shaders/editor/EditorUI.hlsl editor)
+
+if(WIN32)
+    set(IMGUI_DIR "${PROJECT_SOURCE_DIR}/third_party/imgui")
+    file(GLOB LUA_CORE CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/third_party/lua/*.c")
+    add_library(StudioLua STATIC ${LUA_CORE})
+    add_executable(ArcglassStudio ${PROJECT_BINARY_DIR}/ArcglassResources.rc studio/Studio.cpp studio/Scene.cpp studio/Project.cpp
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+        ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx12.cpp)
+    target_include_directories(ArcglassStudio PRIVATE ${PROJECT_SOURCE_DIR} ${IMGUI_DIR})
+    target_compile_definitions(ArcglassStudio PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(ArcglassStudio PRIVATE StudioLua shell32 Engine_Editor_Lib d3d12 d3dcompiler dxgi comdlg32 comctl32)
+    foreach(asset studio/Orbit.lua studio/Solstice.glb studio/Flex.glb studio/Studio.hlsl studio/Meridian.glb ../third_party/fonts/Inter/Inter.ttf)
+        get_filename_component(name "${asset}" NAME)
+        configure_file("${asset}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${name}" COPYONLY)
+    endforeach()
+endif()

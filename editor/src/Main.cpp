@@ -630,15 +630,18 @@ int main(int argc, char* argv[]) {
     float fpsTimer = 0.0f;
     u32 fpsFrameCount = 0;
     u64 totalFrames = 0;
+    const bool capture = argc == 2 && std::string(argv[1]) == "--capture-frames";
+    std::vector<double> samples;
+    if (capture) samples.reserve(300);
     float totalElapsed = 0.0f;
 
     // Viewport Free-Fly Camera (WASD + RMB)
     float camPosX = 0.0f;
-    float camPosY = 2.4f;
+    float camPosY = startupPath ? 2.4f : 1.92f;
     float camPosZ = 5.5f;
     // The default camera is at +Z and must look back toward the origin.
     float vpCamYaw = std::numbers::pi_v<float>;
-    float vpCamPitch = -0.22f;
+    float vpCamPitch = startupPath ? -0.22f : -0.095f;
 
     // Simulation States: 0 = EDIT, 1 = PLAY, 2 = PAUSE
     int simState = 0;
@@ -658,13 +661,16 @@ int main(int argc, char* argv[]) {
 
     // Scene Entities
     std::vector<EditorEntity> sceneEntities = {
-        { "SM_Cube_01",      0.0f, 0.8f,  0.0f,  0.0f, 1.0f, 1.0f, 1.0f, 0, 0.0f, ComponentRigidBody | ComponentBoxCollider },
-        { "SM_Sphere_01",    2.2f, 0.9f,  0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 1, 0.0f, ComponentRigidBody | ComponentBoxCollider },
-        { "SM_Cylinder_01", -2.2f, 1.0f,  0.5f,  0.0f, 1.0f, 1.0f, 1.0f, 2, 0.0f, ComponentRigidBody | ComponentBoxCollider },
-        { "Floor_Plane",     0.0f, 0.0f,  0.0f,  0.0f, 3.0f, 1.0f, 3.0f, 3, 0.0f, ComponentBoxCollider },
-        { "Sun_DirectionalLight",      -3.0f, 4.0f, -2.0f,  0.0f, 0.5f, 0.5f, 0.5f, 4, 0.0f, 0u }
+        { "Meridian_Base", -0.95f, 0.63f, 0, 0, 1.65f, 1.65f, 1.65f, 2, 0, 0u },
+        { "Optics_Dome", -0.95f, 1.79f, 0, 0, 1.39f, 1.39f, 1.39f, 1, 0, 0u },
+        { "Service_Wing", 0.55f, 0.55f, -0.45f, 0, 1, 1, 1, 0, 0, 0u },
+        { "East_Base", 1.74f, 0.35f, -0.75f, 0, 1.18f, 1.18f, 1.18f, 2, 0, 0u },
+        { "East_Dome", 1.74f, 1.18f, -0.75f, 0, 1, 1, 1, 1, 0, 0u },
+        { "West_Base", -3.4f, 0.41f, -1.6f, 0, 1.1f, 1.1f, 1.1f, 2, 0, 0u },
+        { "West_Dome", -3.4f, 1.18f, -1.6f, 0, 0.92f, 0.92f, 0.92f, 1, 0, 0u },
+        { "Sun_DirectionalLight", -6, 4, 3, 0, 0.5f, 0.5f, 0.5f, 4, 0, 0u }
     };
-    int selectedEntity = 0;
+    int selectedEntity = -1;
     int draggingEntity = -1;
     bool dragUndoRecorded = false;
     std::vector<EditorEntity> dragUndoSnapshot;
@@ -1404,7 +1410,11 @@ int main(int argc, char* argv[]) {
             packedState |= (assetBrowserActive ? 1u : 0u) << 24u;
             packedState |= (static_cast<u32>(selectedAssetItem + 1) & 0x3u) << 25u;
             packedState |= (visibleAssetCount & 0x3u) << 27u;
-            pushConstants[7] = static_cast<float>(packedState);
+            // Keep the low selection and play bits intact above float's 24-bit precision.
+            if (std::any_of(sceneEntities.begin(), sceneEntities.end(), [](const auto& e) {
+                return e.name == "Meridian_Base";
+            })) packedState |= 1u << 29u;
+            pushConstants[7] = std::bit_cast<float>(packedState);
 
             for (size_t i = 0; i < 8 && i < sceneEntities.size(); ++i) {
                 pushConstants[8 + i * 4 + 0] = sceneEntities[i].posX;
@@ -1448,7 +1458,21 @@ int main(int argc, char* argv[]) {
             device.WaitForGPU();
         }
 
-        fpsTimer += dt;
+        // Measure wall time between loop starts, before the simulation clamp.
+        if (capture && totalFrames >= 60) {
+            samples.push_back(1000.0 * delta.count());
+            if (samples.size() == 300) {
+                std::ofstream out("arcglass-frames.csv");
+                out.imbue(std::locale::classic());
+                out << "frame,wall_ms\n";
+                for (size_t i = 0; i < samples.size(); ++i)
+                    out << i + 1 << ',' << samples[i] << '\n';
+                out.close();
+                if (!out) return 3;
+                break;
+            }
+        }
+        fpsTimer += delta.count();
         fpsFrameCount++;
         totalFrames++;
 

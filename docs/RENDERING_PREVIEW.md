@@ -6,7 +6,9 @@ The editor and runtime use a full-screen HLSL ray-cast preview. This is a delibe
 
 The editor reads the normalized world-space position of the `Sun_DirectionalLight` scene marker as the direction from a surface toward the sun. The same vector drives the viewport sun disc and diffuse/specular object shading. A small ambient term keeps faces readable when turned away from the sun.
 
-Scene objects cast approximate hard shadows by testing a ray against scaled bounding spheres around the other primitive entities. These bounds are intentionally inexpensive and do not match every primitive exactly. This is not the engine's Cascaded Shadow Maps implementation and does not provide filtered shadow maps or general multi-light support.
+Camera and directional shadow rays share TraceEditorPrimitive in the editor pixel shader. A cube rotates into local space for a slab intersection. Cylinders include both circular caps, so a ray parallel to the cylinder axis can still hit a face. Spheres use their visible radius. The ground plane receives shadows, and neither the plane nor the light marker casts them. The editor limits shadow rays to 80 world units.
+
+The previous implementation approximated every caster with a sphere. This produced round shadows under square corners. The new path performs more arithmetic per candidate. The editor supports at most eight entities and skips the source object. GPU cost is unmeasured. To compare revisions in PIX, keep the same adapter, camera, window size and build flags. Collect GPU timings for the viewport draw over 300 frames after warmup and report the median and p95 alongside the number of visible objects. The title bar measures the application loop and cannot isolate this pass.
 
 ## Terrain preview
 
@@ -22,7 +24,7 @@ Published work on scalable atmosphere rendering and real-time cloudscapes inform
 
 ## Branding and type
 
-`engine/platform/resources/Arcglass.ico` contains seven PNG-backed Windows icon sizes from 16 to 256 pixels and is compiled into both executables as a Win32 resource. The UI uses the bundled Inter font rasterized into a compact monochrome 8x12 glyph table, avoiding any font download or runtime installation dependency. It is still a bitmap UI font, not DirectWrite or a scalable font atlas. Regenerate the multi-size icon from its checked-in standard-library Python generator with `py -3 scripts/generate_app_icon.py` from the repository root.
+`engine/platform/resources/Arcglass.ico` contains nine PNG-backed Windows icon sizes from 16 to 256 pixels and is compiled into Studio, the classic editor and the runtime as a Win32 resource. The UI uses the bundled Inter font rasterized into a compact monochrome 8x12 glyph table, avoiding any font download or runtime installation dependency. It is still a bitmap UI font, not DirectWrite or a scalable font atlas. Regenerate the multi-size icon from its checked-in standard-library Python generator with `py -3 scripts/generate_app_icon.py` from the repository root.
 
 ## Build check
 

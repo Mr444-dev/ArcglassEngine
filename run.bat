@@ -7,7 +7,7 @@ echo    Arcglass Engine Launcher
 echo =========================================================
 echo.
 
-if not exist "build\arcglass-msvc-release\bin\EngineEditor.exe" (
+if not exist "build\arcglass-msvc-release\bin\ArcglassStudio.exe" (
     echo [INFO] Binaries not found. Building engine first...
     call build_windows.bat
     if errorlevel 1 exit /b 1
@@ -29,5 +29,5 @@ if "%1"=="tests" (
 )
 
 echo Launching the editor...
-start "" "build\arcglass-msvc-release\bin\EngineEditor.exe"
+start "" "build\arcglass-msvc-release\bin\ArcglassStudio.exe"
 
