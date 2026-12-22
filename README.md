@@ -4,6 +4,20 @@
 
 <h1 align="center">Arcglass Engine</h1>
 
+I built a Windows scene editor in C++20 with a Direct3D 12 viewport. The editor traces analytic primitives in HLSL, edits transforms and saves layouts for a separate runtime. The viewport supports eight entities.
+
+**[Build the editor](build_windows.bat)** � [Rendering decisions](docs/RENDERING_PREVIEW.md) � [Architecture](ARCHITECTURE.md)
+
+## Why a cube cast a round shadow
+
+The camera traced a box while the shadow ray traced a sphere. I moved both paths into [one HLSL routine](shaders/editor/EditorUI.hlsl) and closed the cylinder ends. The comparison also shows a change in ambient lighting. It documents appearance only. GPU timings are still open.
+
+![Arcglass native editor with geometry matched shadows](docs/screenshots/viewport-after.png)
+
+[Compare the previous viewport](docs/screenshots/viewport-before.png)
+
+## Try the layout editor in a browser
+
 A browser sketch and a Windows editor share a small scene format. Arrange the seven objects in the observatory, inspect their serialized transforms and move the file into a native editing session.
 
 ![Browser scene layout with three suspended spheres above cylindrical plinths and a transform inspector](docs/interactive-preview.jpg)

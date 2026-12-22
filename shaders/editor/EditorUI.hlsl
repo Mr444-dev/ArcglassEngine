@@ -553,6 +553,19 @@ bool RayCylinderIntersect(float3 ro, float3 rd, float3 center, float radius, flo
             }
         }
     }
+    // Include axial rays and exits through either end of the cylinder.
+    if (abs(rd.y) > 1e-6f) {
+        [unroll]
+        for (int side = -1; side <= 1; side += 2) {
+            float capT = (side * halfH - roL.y) / rd.y;
+            float2 radial = roL.xz + capT * rd.xz;
+            if (capT > 0 && capT < tNear && dot(radial, radial) <= radius * radius) {
+                tNear = capT;
+                normal = float3(0, side, 0);
+                hit = true;
+            }
+        }
+    }
     return hit;
 }
 
@@ -593,17 +606,61 @@ bool ArcglassMark(float2 px, float2 pos) {
         || IconLine(px, pos + float2(4.0f, 10.0f), pos + float2(12.0f, 10.0f), 1.5f);
 }
 
+// Camera and shadow rays use the same local space and dimensions.
+bool TraceEditorPrimitive(int i, float3 ro, float3 rd, bool shadowRay,
+                          out float distanceHit, out float3 worldNormal, out float4 ent) {
+    distanceHit = 1e9f;
+    worldNormal = float3(0, 1, 0);
+    ent = (i == 0) ? Entity0 :
+                 (i == 1) ? Entity1 :
+                 (i == 2) ? Entity2 :
+                 (i == 3) ? Entity3 :
+                 (i == 4) ? Entity4 :
+                 (i == 5) ? Entity5 :
+                 (i == 6) ? Entity6 : Entity7;
+
+    float3 pos = ent.xyz;
+    int type = int(ent.w);
+    if (shadowRay && (type < 0 || type > 2)) type = -1;
+    float2 transform = GetEntityTransform(i);
+    float yawCos = cos(transform.x);
+    float yawSin = sin(transform.x);
+    float scale = max(transform.y, 0.05f);
+    float3 relOrigin = ro - pos;
+    float3 localRo = float3(yawCos * relOrigin.x - yawSin * relOrigin.z,
+                            relOrigin.y,
+                            yawSin * relOrigin.x + yawCos * relOrigin.z);
+    float3 localRd = float3(yawCos * rd.x - yawSin * rd.z,
+                            rd.y,
+                            yawSin * rd.x + yawCos * rd.z);
+    float tHit = 1e9;
+    float3 nHit = float3(0, 1, 0);
+
+
+    bool hit = false;
+    if (type == 0 || type == 4) {
+        float extent = (type == 0 ? 0.55f : 0.25f) * scale;
+        hit = RayBoxIntersect(localRo, localRd, -extent, extent, tHit, nHit);
+    } else if (type == 1) {
+        hit = RaySphereIntersect(localRo, localRd, 0.0f, 0.60f * scale, tHit, nHit);
+    } else if (type == 2) {
+        hit = RayCylinderIntersect(localRo, localRd, 0.0f, 0.50f * scale, 0.70f * scale, tHit, nHit);
+    } else if (type == 3) {
+        hit = RayPlaneIntersect(localRo, localRd, 0.0f, float2(0.5f * scale, 0.5f * scale), tHit, nHit);
+    }
+    distanceHit = tHit;
+    worldNormal = float3(yawCos * nHit.x + yawSin * nHit.z, nHit.y, -yawSin * nHit.x + yawCos * nHit.z);
+    return hit;
+}
+
 bool ArcEditorEntityOccludes(float3 origin, float3 lightDirection, int sourceEntity, int entityCount) {
     for (int i = 0; i < entityCount; ++i) {
         if (i == sourceEntity) continue;
-        float4 entity = (i == 0) ? Entity0 : (i == 1) ? Entity1 : (i == 2) ? Entity2 : (i == 3) ? Entity3 : (i == 4) ? Entity4 : (i == 5) ? Entity5 : (i == 6) ? Entity6 : Entity7;
-        int type = int(entity.w);
-        if (type < 0 || type > 2) continue;
-        float scale = max(GetEntityTransform(i).y, 0.05f);
-        float radius = (type == 1 ? 0.62f : type == 2 ? 0.74f : 0.92f) * scale;
-        float tShadow = 1e9f;
-        float3 ignoredNormal = float3(0.0f, 1.0f, 0.0f);
-        if (RaySphereIntersect(origin, lightDirection, entity.xyz, radius, tShadow, ignoredNormal) && tShadow > 0.02f && tShadow < 80.0f) return true;
+        float4 entity;
+        float tShadow;
+        float3 ignoredNormal;
+        if (TraceEditorPrimitive(i, origin, lightDirection, true, tShadow, ignoredNormal, entity)
+            && tShadow > 0.02f && tShadow < 80.0f) return true;
     }
     return false;
 }
@@ -705,52 +762,15 @@ float4 PSMain(VSOutput input) : SV_Target {
         int hitType = 0;
 
         for (int i = 0; i < numEntities; ++i) {
-            float4 ent = (i == 0) ? Entity0 :
-                         (i == 1) ? Entity1 :
-                         (i == 2) ? Entity2 :
-                         (i == 3) ? Entity3 :
-                         (i == 4) ? Entity4 :
-                         (i == 5) ? Entity5 :
-                         (i == 6) ? Entity6 : Entity7;
-
-            float3 pos = ent.xyz;
-            int type = int(ent.w);
-            float2 transform = GetEntityTransform(i);
-            float yawCos = cos(transform.x);
-            float yawSin = sin(transform.x);
-            float scale = max(transform.y, 0.05f);
-            float3 relOrigin = ro - pos;
-            float3 localRo = float3(yawCos * relOrigin.x - yawSin * relOrigin.z,
-                                    relOrigin.y,
-                                    yawSin * relOrigin.x + yawCos * relOrigin.z);
-            float3 localRd = float3(yawCos * rd.x - yawSin * rd.z,
-                                    rd.y,
-                                    yawSin * rd.x + yawCos * rd.z);
-            float tHit = 1e9;
-            float3 nHit = float3(0, 1, 0);
-
-            if (type == 0) { // Cube
-                float extent = 0.55f * scale;
-                if (RayBoxIntersect(localRo, localRd, -extent, extent, tHit, nHit)) {
-                    if (tHit < tClosest) { tClosest = tHit; hitNormal = float3(yawCos * nHit.x + yawSin * nHit.z, nHit.y, -yawSin * nHit.x + yawCos * nHit.z); hitEntity = i; hitCenter = pos; hitType = 0; }
-                }
-            } else if (type == 1) { // Sphere
-                if (RaySphereIntersect(localRo, localRd, 0.0f, 0.60f * scale, tHit, nHit)) {
-                    if (tHit < tClosest) { tClosest = tHit; hitNormal = float3(yawCos * nHit.x + yawSin * nHit.z, nHit.y, -yawSin * nHit.x + yawCos * nHit.z); hitEntity = i; hitCenter = pos; hitType = 1; }
-                }
-            } else if (type == 2) { // Cylinder
-                if (RayCylinderIntersect(localRo, localRd, 0.0f, 0.50f * scale, 0.70f * scale, tHit, nHit)) {
-                    if (tHit < tClosest) { tClosest = tHit; hitNormal = float3(yawCos * nHit.x + yawSin * nHit.z, nHit.y, -yawSin * nHit.x + yawCos * nHit.z); hitEntity = i; hitCenter = pos; hitType = 2; }
-                }
-            } else if (type == 3) { // Plane
-                if (RayPlaneIntersect(localRo, localRd, 0.0f, float2(0.5f * scale, 0.5f * scale), tHit, nHit)) {
-                    if (tHit < tClosest) { tClosest = tHit; hitNormal = nHit; hitEntity = i; hitCenter = pos; hitType = 3; }
-                }
-            } else if (type == 4) { // Light Marker
-                float extent = 0.25f * scale;
-                if (RayBoxIntersect(localRo, localRd, -extent, extent, tHit, nHit)) {
-                    if (tHit < tClosest) { tClosest = tHit; hitNormal = float3(yawCos * nHit.x + yawSin * nHit.z, nHit.y, -yawSin * nHit.x + yawCos * nHit.z); hitEntity = i; hitCenter = pos; hitType = 4; }
-                }
+            float4 ent;
+            float tHit;
+            float3 nHit;
+            if (TraceEditorPrimitive(i, ro, rd, false, tHit, nHit, ent) && tHit < tClosest) {
+                tClosest = tHit;
+                hitNormal = nHit;
+                hitEntity = i;
+                hitCenter = ent.xyz;
+                hitType = int(ent.w);
             }
         }
 
@@ -772,8 +792,8 @@ float4 PSMain(VSOutput input) : SV_Target {
                 albedo = float3(chk, chk, chk);
             } else if (hitType == 4) albedo = float3(1.0f, 0.9f, 0.25f); // Light
 
-            float3 ambient = albedo * (0.15f + 0.10f * saturate(hitNormal.y));
-            float3 diffuse = albedo * NdotL * (inShadow ? 0.04f : 1.15f);
+            float3 ambient = albedo * lerp(float3(0.19, 0.16, 0.15), float3(0.40, 0.48, 0.58), saturate(0.5f + 0.5f * hitNormal.y));
+            float3 diffuse = albedo * NdotL * 1.15f;
             float3 specular = float3(1, 1, 1) * spec * (inShadow ? 0.02f : 0.45f);
             float3 objCol = ambient + diffuse + specular;
 
