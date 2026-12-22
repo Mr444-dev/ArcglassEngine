@@ -1861,7 +1861,8 @@ int main(int argc, char** argv) try {
         verifyStudio(renderer, workspace, fs::absolute(argv[2]));
         return 0;
     }
-    bool movie = argc == 3 && std::string(argv[1]) == "--record";
+    const bool toolsMovie = argc == 3 && std::string(argv[1]) == "--record-tools";
+    const bool movie = toolsMovie || (argc == 3 && std::string(argv[1]) == "--record");
     std::ofstream film;
     ComPtr<ID3D12Resource> pixels;
     constexpr UINT stride = 5888;
@@ -1942,11 +1943,25 @@ int main(int argc, char** argv) try {
             if (desc.width != 1440 || desc.height != 900)
                 throw std::runtime_error("Recording needs 1440 x 900.");
             GetIO().DeltaTime = 1.f / 24;
-            workspace.lesson = workspace.head >= 72 && workspace.head < 312;
-            workspace.lessonIndex = workspace.lesson ? (workspace.head - 72) / 48 : 0;
-            workspace.profiler = false;
-            workspace.graph = false;
-            workspace.console = false;
+            const auto frame = workspace.head;
+            workspace.lesson = !toolsMovie && frame >= 72 && frame < 312;
+            workspace.lessonIndex = workspace.lesson ? (frame - 72) / 48 : 0;
+            workspace.graph = toolsMovie && frame < 96;
+            workspace.console = toolsMovie && frame >= 96 && frame < 168;
+            workspace.profiler = toolsMovie && frame >= 168 && frame < 240;
+            if (workspace.graph) {
+                auto& dock = renderer.model.parts.front().surface;
+                dock.rough = .5f + .44f * sinf(frame * XM_2PI / 96);
+                dock.metal = 1.f - dock.rough;
+            }
+            if (toolsMovie && frame == 240) {
+                workspace.open(renderer, dir / "Flex.glb");
+                if (renderer.model.second.empty())
+                    throw std::runtime_error("The tools recording requires Flex.glb with two clips.");
+                workspace.showGizmo = false;
+            }
+            if (toolsMovie && frame >= 240)
+                renderer.model.blend = .5f - .5f * cosf((frame - 240) * XM_PI / 119);
         }
         NewFrame();
         if (workspace.orbit) {

@@ -100,4 +100,9 @@ To record 360 RGBA frames at a fixed 24 Hz, use a fresh filename and allow 1.87 
     .\ArcglassStudio.exe --record tour.rgba
     ffmpeg -f rawvideo -pix_fmt rgba -s 1440x900 -r 24 -i tour.rgba -c:v libx264 -pix_fmt yuv420p tour.mp4
 
+For the second clip, use the same encoder settings with the following commands. The camera and controls are sequenced by the recorder. It changes the dock material, displays Lua and the profiler, then loads Flex and blends two clips.
+
+    .\ArcglassStudio.exe --record-tools tools.rgba
+    ffmpeg -f rawvideo -pix_fmt rgba -s 1440x900 -r 24 -i tools.rgba -c:v libx264 -pix_fmt yuv420p tools.mp4
+
 Third party dependencies include Lua 5.4.8 (core and math), stb_image 21866938, Dear ImGui v1.90.9, cgltf v1.15 and Inter. The distribution includes license notices.

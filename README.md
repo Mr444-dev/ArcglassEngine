@@ -1,36 +1,39 @@
 <p align="center">
-  <img src="docs/assets/portfolio-mark.svg" width="82" height="82" alt="Arcglass mark">
+  <img src="docs/assets/portfolio-mark.svg" width="96" height="96" alt="Arcglass Engine">
 </p>
+
 <h1 align="center">Arcglass Engine</h1>
-<p align="center">A programmable observatory for exploring a Direct3D 12 frame.</p>
+
+<p align="center"><strong>C++20 · Direct3D 12 · HLSL · Lua · Win32 · CMake</strong></p>
 <p align="center">
-  <a href="#run-studio">Run Studio</a> &nbsp; / &nbsp;
-  <a href="#inspect-a-frame">Frame Lab</a> &nbsp; / &nbsp;
-  <a href="#where-the-frame-time-goes">GPU trace</a> &nbsp; / &nbsp;
-  <a href="docs/STUDIO.md">Studio guide</a>
+  <a href="https://github.com/Mr444-dev/ArcglassEngine/actions/workflows/ci.yml"><img src="https://github.com/Mr444-dev/ArcglassEngine/actions/workflows/ci.yml/badge.svg?branch=main" alt="Windows build and CTest"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-all_rights_reserved-254256" alt="All rights reserved"></a>
 </p>
 
-![Solstice running in Arcglass Studio. The camera orbits the telescope as Frame Lab separates color, normals, light and the final composite.](docs/screenshots/studio-demo.gif)
+Arcglass is a Windows game engine prototype with a programmable 3D editor, a standalone game sample and a browser companion. In **Solstice**, you can take apart a rendered frame, move a telescope assembly and measure what changes on the GPU.
 
-I built Arcglass to answer a question I often have when working on a renderer. **Which part of the frame changed, and what did it cost?** Studio lets me hold the camera still, inspect a surface, change a light or material and compare the GPU timings in the same scene.
+[![Solstice observatory in Arcglass Studio. Open the full Frame Lab recording.](docs/screenshots/studio-demo.gif)](docs/videos/frame-lab.mp4)
 
-Solstice, the opening scene, has 210 mesh parts and 640 simulated embers. A [Lua script](editor/studio/Orbit.lua) animates the tracking rings and lens light. The mountains, aurora and lake are procedural background shading. The telescope is editable glTF geometry.
+<p align="center">
+  <a href="docs/videos/frame-lab.mp4"><strong>Watch Frame Lab</strong></a> ·
+  <a href="docs/videos/studio-tools.mp4"><strong>Watch the editor</strong></a> ·
+  <a href="https://portfolio.michaelrusinek.workers.dev/demos/arcglass-engine/"><strong>Try the browser demo</strong></a>
+</p>
 
-## Run Studio
+<p align="center">
+  <a href="#arcglass-studio">Studio</a> ·
+  <a href="#classic-editor-and-runtime">Classic editor</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#performance">Performance</a> ·
+  <a href="#build-and-test">Build and test</a> ·
+  <a href="#code-tour">Code tour</a>
+</p>
 
-On Windows x64, install Visual Studio C++ Build Tools with the Windows SDK, CMake 3.28 or newer, and Ninja. Use a Direct3D 12 capable GPU. From a checkout of this branch, run the following in PowerShell.
+## Arcglass Studio
 
-```powershell
-.\run_editor.bat
-```
+The observatory contains **210 mesh parts**. A [Lua script](editor/studio/Orbit.lua) turns the tracking rings and pulses the lens light. A compute shader advances 640 embers. The telescope is editable glTF geometry. The mountains, aurora and lake are a procedural backdrop.
 
-The launcher configures the MSVC preset, builds the Studio target incrementally and opens Solstice. The executable and its assets live together in `build/arcglass-msvc-release/bin`. Keep the shader, Lua script, font and GLB files next to the executable.
-
-For a quick look without a Windows build, open the [full scene screenshot](docs/screenshots/studio.png) or the [Frame Lab capture](docs/screenshots/studio-lab.png). The separate [browser layout example](demo/) edits the classic scene format.
-
-## Inspect a frame
-
-**Press F6** and drag the viewport to hold the camera. Step through the views with the arrow keys. Watch the front of the telescope and the shadow on the deck.
+**Try it in two minutes.** Launch Studio with `run_editor.bat`. Drag to hold the camera, then press **F6**. Watch the copper bezel and its shadow as you move through the five views.
 
 | View | What to look for |
 | :--- | :--- |
@@ -42,7 +45,13 @@ For a quick look without a Windows build, open the [full scene screenshot](docs/
 
 These are diagnostic views of a forward renderer. They share draw calls and switch shader outputs. The profiler measures a different set of boundaries.
 
-### Change the scene
+[Full scene](docs/screenshots/studio.png) · [Normals view](docs/screenshots/studio-lab.png) · [Studio guide](docs/STUDIO.md)
+
+### Editing, scripting and animation
+
+[![Studio changes the dock material, shows the running Lua script and GPU profiler, then blends two motion clips on Flex.](docs/screenshots/studio-tools.gif)](docs/videos/studio-tools.mp4)
+
+[Watch the 15 second recording](docs/videos/studio-tools.mp4) · [Reproduce both recordings](docs/STUDIO.md#reproduction)
 
 * **Hierarchy** · Expand Dock → Bearing → Rotator. Move Primary barrel with **W** and watch its lens and retaining rings follow. Drag a part onto a different parent or drop it on Scene root to detach. **Ctrl+Z** reverses the edit.
 * **F2 · Assets** · Load Flex.glb and drag Blend between two motion clips. The [fixture generator](scripts/flex.py) defines the weights and keys.
@@ -50,7 +59,52 @@ These are diagnostic views of a forward renderer. They share draw calls and swit
 * **F4 · Surface graph** · Toggle the tint input and change roughness. The graph exposes three predefined routes into a GGX material.
 * **F5 · Profiler** · Toggle shadows, reset the sample window and compare medians. Export the trace to inspect individual frames.
 
-## Where the frame time goes
+## Classic editor and runtime
+
+![Meridian Observatory in the classic Windows editor](docs/screenshots/meridian.png)
+
+**EngineEditor.exe** renders the Meridian observatory with analytic primitives in HLSL. Hold the right mouse button and use WASD to move. The shells are editable geometry. The distant planet, rings and ridges are shader effects. **GameRuntime.exe** opens Crystal Seeker, a separate gameplay sample.
+
+### Why a cube cast a round shadow
+
+The camera ray hit a box while the shadow ray hit a sphere. I moved both intersection paths into [the same HLSL routine](shaders/editor/EditorUI.hlsl) and closed the cylinder ends. The captures also differ in ambient lighting, so the comparison shows a visual correction only.
+
+| Earlier viewport | Geometry matched shadows |
+| :---: | :---: |
+| ![Earlier viewport](docs/screenshots/viewport-before.png) | ![Updated viewport](docs/screenshots/viewport-after.png) |
+
+[Rendering decisions](docs/RENDERING_PREVIEW.md) · [Frame pacing](docs/FRAME_PACING.md)
+
+## Try the layout editor in a browser
+
+[![Seven object layout with a transform inspector](docs/interactive-preview.jpg)](https://portfolio.michaelrusinek.workers.dev/demos/arcglass-engine/)
+
+**[Compose a scene](https://portfolio.michaelrusinek.workers.dev/demos/arcglass-engine/)** · [Case study](https://portfolio.michaelrusinek.workers.dev/work/arcglass-engine/) · [Browser source](demo/)
+
+Select the central sphere, change its height and export `Observatory.arcscene`. Open the file with **Ctrl+O** in the classic Windows editor. To try the browser version locally, run `python -m http.server 8000 --directory demo` and open `http://localhost:8000`.
+
+| Application | Scene format | Scope |
+| --- | --- | --- |
+| Browser companion | `.arcscene` | Seven fixed objects with editable transforms |
+| Classic editor | `.arcscene` | Up to eight entities |
+| Arcglass Studio | `.agscene` | Meshes, materials, parent links, animation and effects |
+
+## Architecture
+
+I separated scene data from presentation so that a camera change, an edit to a material and a new animation pose can be inspected independently. Studio records five passes on one Direct3D 12 queue.
+
+~~~mermaid
+flowchart LR
+    S[Particle simulation] --> E[Ember draw]
+    D[Shadow atlas] --> B[Sky and lake]
+    D --> G[Opaque geometry]
+    B --> G
+    G --> E
+~~~
+
+The arrows describe dependencies within a frame. The [engine architecture](ARCHITECTURE.md) covers the wider build graph, including world, assets, platform services and the rendering interface.
+
+## Performance
 
 [300 recorded frames](docs/measurements/solstice.csv) after 60 warmup frames on a GTX 1660 SUPER and Core i3 13100F. The 1440 × 900 Studio window used synchronized presentation, the animated camera, both shadow cascades and the procedural sky.
 
@@ -66,24 +120,26 @@ The sky and lake were the most expensive GPU interval in this capture. My next e
 
 The scene timer excludes ImGui, presentation and CPU waits. A fence serializes frames for timestamp readback. The [measurement guide](docs/STUDIO.md#gpu-measurements) describes the scope and reproduction commands.
 
-## Follow the code
+## Build and test
 
-| Question | Entry point |
-| :--- | :--- |
-| How are draw dependencies and timestamps recorded? | [PassGraph and Renderer](editor/studio/Studio.cpp) |
-| How do particles bounce, shadows filter and materials respond to light? | [HLSL graphics and compute shaders](editor/studio/Studio.hlsl) |
-| How are glTF vertices, weights and clips imported? | [Scene importer](editor/studio/Scene.cpp) |
-| How are cycles rejected and scene files replaced safely? | [Parent validation](editor/studio/Scene.h) and [snapshot reader and writer](editor/studio/Project.cpp) |
-| What can a script change each frame? | [Lua host and execution limits](editor/studio/Script.h) |
-| How is the application mark built? | [One generator for the SVG and nine Windows icon sizes](scripts/generate_app_icon.py) |
+On Windows x64, install Visual Studio C++ Build Tools with the Windows SDK, CMake 3.28 or newer, and Ninja. Use a Direct3D 12 capable GPU. From a checkout of this branch, run the following in PowerShell.
 
-### Scope and tradeoffs
+```powershell
+.\run_editor.bat
+```
 
-Studio is a graphics and tooling prototype. Five callbacks record work on one direct queue. CPU pose data remains available for picking, and normals still follow the first baked clip during blending. Particle collision uses a floor plane. The alpine backdrop has no traversable terrain.
+The launcher configures the MSVC preset, builds the Studio target incrementally and opens Solstice. The executable and its assets live together in `build/arcglass-msvc-release/bin`. Keep the shader, Lua script, font and GLB files next to the executable.
 
-The [classic editor and runtime](docs/RENDERING_PREVIEW.md) use a separate eight slot scene format. Studio saves versioned `.agscene` snapshots. See the [architecture overview](ARCHITECTURE.md) for the wider engine.
+For the full editor, runtime and native test suite, use an x64 Visual Studio developer shell with the Windows SDK shader compiler (`fxc.exe`) available.
 
-## Reproduce the checks
+~~~powershell
+cmake --preset windows-msvc-release
+cmake --build --preset windows-msvc-release --parallel
+ctest --test-dir build/arcglass-msvc-release -C RelWithDebInfo --output-on-failure
+~~~
+
+<details>
+<summary>Studio checks and GPU capture</summary>
 
 After building Studio, run these commands from its output directory.
 
@@ -98,7 +154,24 @@ Set-Location .\build\arcglass-msvc-release\bin
 
 The checks exercise hierarchy propagation, cyclic input rejection, selected editing operations, Lua limits and scene round trips. The capture writes a new `solstice.csv` in the working directory. [Windows CI](.github/workflows/ci.yml) builds the project and runs CTest. The interactive Studio checks require a graphics device.
 
----
+</details>
+
+## Code tour
+
+| Question | Entry point |
+| :--- | :--- |
+| How are draw dependencies and timestamps recorded? | [PassGraph and Renderer](editor/studio/Studio.cpp) |
+| How do particles bounce, shadows filter and materials respond to light? | [HLSL graphics and compute shaders](editor/studio/Studio.hlsl) |
+| How are glTF vertices, weights and clips imported? | [Scene importer](editor/studio/Scene.cpp) |
+| How are cycles rejected and scene files replaced safely? | [Parent validation](editor/studio/Scene.h) and [snapshot reader and writer](editor/studio/Project.cpp) |
+| What can a script change each frame? | [Lua host and execution limits](editor/studio/Script.h) |
+| How is the application mark built? | [One generator for the SVG and nine Windows icon sizes](scripts/generate_app_icon.py) |
+
+## Design decisions and limitations
+
+Studio is a graphics and tooling prototype. Five callbacks record work on one direct queue. CPU pose data remains available for picking, and normals still follow the first baked clip during blending. Particle collision uses a floor plane. The alpine backdrop has no traversable terrain.
+
+## Author and license
 
 **Michael (Michał) Rusinek** · [GitHub](https://github.com/Mr444-dev) · [Portfolio](https://portfolio.michaelrusinek.workers.dev/)
 
