@@ -1,0 +1,80 @@
+"""Generate Arcglass's original orbital observatory. Python standard library only."""
+import json
+import struct
+from math import sin, cos, pi
+from pathlib import Path
+
+blob = bytearray()
+scene = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[])],
+             nodes=[], meshes=[], accessors=[], bufferViews=[], materials=[])
+for color, metal, rough, glow in [
+    ([.82,.81,.76],.32,.32,0), ([.07,.095,.135],.85,.29,0),
+    ([1,.31,.06],.34,.26,0), ([.19,.88,1],.2,.19,2),
+    ([.014,.042,.084],.6,.12,0), ([1,.49,.09],.4,.28,2)]:
+    scene["materials"].append(dict(pbrMetallicRoughness=dict(
+        baseColorFactor=color+[1], metallicFactor=metal, roughnessFactor=rough),
+        emissiveFactor=[min(1,x*glow) for x in color]))
+
+def part(name, mat, center, profile, axis=0, segments=64):
+    start=len(blob)
+    points=[]
+    for (r,y),(s,z) in zip(profile,profile[1:]):
+        length=((z-y)**2+(r-s)**2)**.5
+        for j in range(segments):
+            for k,v in [(0,0),(0,1),(1,1),(0,0),(1,1),(1,0)]:
+                a=(j+k)*2*pi/segments
+                radius,height=(r,y) if not v else (s,z)
+                p=[radius*cos(a),height,radius*sin(a)]
+                n=[cos(a)*(z-y)/length,(r-s)/length,sin(a)*(z-y)/length]
+                if axis:
+                    for q in (p,n):
+                        q[1],q[2]=q[1]*cos(axis)-q[2]*sin(axis),q[1]*sin(axis)+q[2]*cos(axis)
+                points.append(p)
+                blob.extend(struct.pack('<6f',*p,*n))
+    i=len(scene['meshes'])
+    scene['bufferViews'].append(dict(buffer=0,byteOffset=start,byteLength=len(blob)-start,byteStride=24))
+    for offset in [0,12]:
+        attr=dict(bufferView=i,byteOffset=offset,componentType=5126,count=len(points),type='VEC3')
+        if not offset:
+            attr.update(min=list(map(min,zip(*points))),max=list(map(max,zip(*points))))
+        scene['accessors'].append(attr)
+    scene['meshes'].append(dict(primitives=[dict(attributes=dict(POSITION=i*2,NORMAL=i*2+1),material=mat)]))
+    if name in ('Guide light','Azimuth hoop','Deck inlay','Fork','Collar','Retention ring'):
+        name+=f' {1+sum(n["name"].startswith(name) for n in scene["nodes"]):02d}'
+    scene['nodes'].append(dict(name=name,mesh=i,translation=center))
+    scene['scenes'][0]['nodes'].append(i)
+
+def disk(name,mat,c,r,h,axis=0):
+    part(name,mat,c,[(0,-h),(r*.94,-h),(r,-h*.7),(r,h*.7),(r*.94,h),(0,h)],axis)
+
+disk('Dock',1,[0,-.8,0],3.7,.28)
+disk('Deck',0,[0,-.51,0],3.45,.05)
+for radius,mat in [(3.62,3),(3.1,1),(2.93,2),(2.38,1),(1.83,1)]:
+    part('Deck inlay',mat,[0,-.45,0],[(radius+.025,0),(radius,0)])
+disk('Bearing',1,[0,-.17,0],1.22,.31)
+disk('Power bus',3,[0,.14,0],1.09,.043)
+disk('Rotator',0,[0,.30,0],1,.13)
+for x in [-.84,.84]:
+    disk('Fork',0,[x,1.04,0],.238,.8)
+    disk('Collar',2,[x,1.52,0],.245,.085)
+tilt=1.28
+def optics(name,m,r,z,h):
+    disk(name,m,[0,1.82+z*cos(tilt),z*sin(tilt)],r,h,tilt)
+optics('Primary barrel',0,.78,0,1.28)
+for z in [-1.12,-.91,.54,.79,1.17]:
+    optics('Retention ring',1,.81,z,.055)
+optics('Copper bezel',2,.83,1.29,.095)
+optics('Optical baffle',1,.735,1.38,.05)
+optics('Front lens',4,.62,1.43,.04)
+optics('Lens rim',3,.655,1.435,.012)
+for j in range(12):
+    a=j*pi/6
+    disk('Guide light',5,[3.25*cos(a),-.42,3.25*sin(a)],.065,.044)
+for j in range(3):
+    radius=2.15+j*.25
+    part('Azimuth hoop', [2,1,3][j],[0,1.76,-1.47],[(radius-.035,-.04),(radius,-.04),(radius,.04),(radius-.035,.04),(radius-.035,-.04)],pi/2,120)
+scene['buffers']=[dict(byteLength=len(blob))]
+data=json.dumps(scene,separators=(',',':')).encode()
+data+=b' '*(-len(data)%4)
+out=struct.pack('<4sIIII',b'glTF',2,28+len(data)+len(blob),len(data),0x4E4F534A)
+Path('editor/studio/Meridian.glb').write_bytes(out+data+struct.pack('<II',len(blob),0x004E4942)+blob)

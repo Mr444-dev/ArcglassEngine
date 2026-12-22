@@ -4,13 +4,25 @@
 
 <h1 align="center">Arcglass Engine</h1>
 
-I built a Windows scene editor in C++20 with a Direct3D 12 viewport. The editor traces analytic primitives in HLSL, edits transforms and saves layouts for a separate runtime. The viewport supports eight entities.
+## Arcglass Studio
+
+A C++20 and Direct3D 12 material editor. Import a static glTF model, select a mesh in the viewport, edit its GGX surface and inspect the GPU time for the scene.
+
+![Arcglass Studio running the Meridian telescope with the material inspector and GPU timeline](docs/screenshots/studio.png)
+
+**[Launch on Windows](run_editor.bat)** · [Studio guide and raw GPU timings](docs/STUDIO.md) · [Editable Figma design](https://www.figma.com/design/yPLnvMFEwmxCIEtcFjq2hU?node-id=5-2)
+
+Meridian opens with 39 editable mesh parts and 23,360 triangles. Select the front lens, change roughness, then save an .agmat preset. The viewport uses material factors. Texture sampling is still open.
+
+## Classic editor and runtime
+
+EngineEditor.exe traces analytic primitives in HLSL, edits transforms and saves layouts for the separate runtime. This older viewport supports eight entities.
 
 **[Build the editor](build_windows.bat)** � [Rendering decisions](docs/RENDERING_PREVIEW.md) � [Architecture](ARCHITECTURE.md)
 
 ![Meridian Observatory running in the Windows editor](docs/screenshots/meridian.png)
 
-## Meridian Observatory
+### Classic Meridian Observatory
 
 Move with the right mouse button and WASD. The observatory shells are editable geometry. The planet, rings, distant ridges and runway markings are shader effects. The empty inspector plots object positions in the XZ plane with one white camera marker and an amber light.
 
@@ -18,7 +30,7 @@ The scene uses all eight slots. Choose **File > New** for a blank canvas. The en
 
 [Editor design in Figma](https://www.figma.com/design/yPLnvMFEwmxCIEtcFjq2hU?node-id=2-12) · [Frame pacing and raw data](docs/FRAME_PACING.md)
 
-## Why a cube cast a round shadow
+### Why a cube cast a round shadow
 
 The camera traced a box while the shadow ray traced a sphere. I moved both paths into [one HLSL routine](shaders/editor/EditorUI.hlsl) and closed the cylinder ends. The comparison also shows a change in ambient lighting. It documents appearance only. GPU timings are still open.
 

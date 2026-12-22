@@ -47,3 +47,18 @@ endif()
 target_set_compiler_warnings(EngineEditor)
 
 engine_compile_shader_set(EngineEditor shaders/editor/EditorUI.hlsl editor)
+
+if(WIN32)
+    set(IMGUI_DIR "${PROJECT_SOURCE_DIR}/third_party/imgui")
+    add_executable(ArcglassStudio studio/Studio.cpp studio/Scene.cpp
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+        ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx12.cpp)
+    target_include_directories(ArcglassStudio PRIVATE ${PROJECT_SOURCE_DIR} ${IMGUI_DIR})
+    target_compile_definitions(ArcglassStudio PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(ArcglassStudio PRIVATE Engine_Editor_Lib d3d12 d3dcompiler dxgi comdlg32 comctl32)
+    foreach(asset studio/Studio.hlsl studio/Meridian.glb ../third_party/fonts/Inter/Inter.ttf)
+        get_filename_component(name "${asset}" NAME)
+        configure_file("${asset}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${name}" COPYONLY)
+    endforeach()
+endif()
