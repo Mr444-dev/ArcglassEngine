@@ -10,7 +10,7 @@ cbuffer PushConstants : register(b0) {
     float CamX;
     float CamY;
     float CamZ;
-    float PackedState;
+    uint PackedState;
 
     // 8 Active Scene Entities: type 0=Cube, 1=Sphere, 2=Cylinder, 3=Plane, 4=Directional Light marker.
     float4 Entity0;
@@ -600,6 +600,32 @@ float3 ArcEditorSunDirection() {
     return fallbackDirection;
 }
 
+// A ray direction anchors the planet to the sky as the camera turns.
+float3 MeridianSky(float3 ray) {
+    float2 q = ray.xy - float2(0.39, 0.235);
+    float h = saturate(ray.y * 2.8);
+    float3 sky = lerp(float3(0.94,0.51,0.32),float3(0.042,0.067,0.16),sqrt(h));
+    float stars = frac(sin(dot(floor(ray.xy * 630),float2(12.9898,78.233))) * 43758.54);
+    sky += smoothstep(0.997,1,stars) * h;
+    float3 background = sky;
+    float r = length(q);
+    float2 axis = float2(0.943,0.333);
+    float2 uv = float2(dot(q,axis),dot(q,float2(-axis.y,axis.x)));
+    float ring = length(uv * float2(1,5.5));
+    float dust = smoothstep(0.22,0.23,ring)*(1-smoothstep(0.37,0.39,ring));
+    dust *= (0.54 + 0.08*cos(510*ring)) * smoothstep(0.002,0.006,abs(ring-0.31));
+    sky += float3(0.45,0.19,0.09)*exp(-23*abs(r-0.17));
+    if (r < 0.17) {
+        float3 n = float3(q/0.17,sqrt(saturate(1-r*r/0.0289)));
+        float light = saturate(dot(n,float3(-0.74,0.61,0.23)));
+        sky = lerp(float3(0.14,0.125,0.22),float3(1,0.82,0.61),light);
+        sky += (0.04*sin(uv.y*185)+0.015*sin(uv.y*540))*light;
+        sky += float3(0.6,0.31,0.14)*pow(1-n.z,3);
+        if (uv.y > 0) dust = 0;
+    }
+    return ray.z > 0 ? background : lerp(sky,float3(1,0.81,0.62),dust);
+}
+
 bool ArcglassMark(float2 px, float2 pos) {
     return IconLine(px, pos + float2(1.0f, 15.0f), pos + float2(8.0f, 1.0f), 1.8f)
         || IconLine(px, pos + float2(8.0f, 1.0f), pos + float2(15.0f, 15.0f), 1.8f)
@@ -677,14 +703,14 @@ float4 PSMain(VSOutput input) : SV_Target {
 
     const float3 uiCanvas = float3(0.075f, 0.086f, 0.102f);
     const float3 uiToolbar = float3(0.082f, 0.098f, 0.116f);
-    const float3 uiSurface = float3(0.092f, 0.108f, 0.128f);
+    const float3 uiSurface = float3(0.078, 0.094, 0.125);
     const float3 uiRaised = float3(0.124f, 0.145f, 0.170f);
-    const float3 uiPanelHeader = float3(0.135f, 0.157f, 0.184f);
+    const float3 uiPanelHeader = float3(0.11, 0.135, 0.17);
     const float3 uiHover = float3(0.175f, 0.215f, 0.252f);
-    const float3 uiAccent = float3(0.105f, 0.455f, 0.550f);
+    const float3 uiAccent = float3(0.06, 0.49, 0.44);
     const float3 uiAccentMuted = float3(0.105f, 0.285f, 0.345f);
-    const float3 uiAccentBright = float3(0.35f, 0.80f, 0.92f);
-    const float3 uiSelected = float3(0.205f, 0.166f, 0.105f);
+    const float3 uiAccentBright = float3(0.38, 0.91, 0.76);
+    const float3 uiSelected = float3(0.10, 0.21, 0.22);
     const float3 uiAmber = float3(0.95f, 0.66f, 0.27f);
     const float3 uiBorder = float3(0.205f, 0.235f, 0.275f);
 
@@ -714,8 +740,16 @@ float4 PSMain(VSOutput input) : SV_Target {
 
         int numEntities = min(int(Param7), 8);
         float3 lightDir = ArcEditorSunDirection();
-        float3 skyCol = ArcSkyRadiance(ro, rd, lightDir, 0.0f);
+        bool meridian = ((uint)PackedState & (1u << 29u)) != 0;
+        float3 skyCol = meridian ? MeridianSky(rd) : ArcSkyRadiance(ro, rd, lightDir, 0.0f);
         float3 sceneCol = skyCol;
+        if (meridian) {
+            float az = atan2(rd.x,-rd.z + 1e-6);
+            float ridge = 0.04 + 0.09*ArcValueNoise(float2(az*12,2)) + 0.024*ArcValueNoise(float2(az*58,7));
+            if (rd.y < ridge) sceneCol = float3(0.49,0.29,0.32);
+            if (rd.y < ridge*0.52 + 0.024*sin(az*34)) sceneCol = float3(0.25,0.18,0.24);
+            skyCol = sceneCol;
+        }
 
         // Analytic height-field preview with a flat object staging area and a soft grid fade.
         if (rd.y < -0.02f && ro.y > 0.0f) {
@@ -744,7 +778,15 @@ float4 PSMain(VSOutput input) : SV_Target {
                 float gridIntensity = 1.0f - min(min(gridLines.x, gridLines.y), 1.0f);
                 float axisX = 1.0f - min(abs(hitGround.z) / max(fwidth(hitGround.z), 0.001f), 1.0f);
                 float axisZ = 1.0f - min(abs(hitGround.x) / max(fwidth(hitGround.x), 0.001f), 1.0f);
-                float gridWeight = 1.0f - smoothstep(5.5f, 9.0f, radius);
+                if (meridian) {
+                    float grit = ArcValueNoise(hitGround.xz*12);
+                    terrainColor = lerp(float3(0.09,0.09,0.15),float3(0.61,0.32,0.22),variation*0.75+grit*0.25);
+                    terrainColor *= 0.55 + 0.65 * directLight * terrainShadow;
+                    float lane = abs(abs(hitGround.x+0.9)-0.58);
+                    if (lane < 0.035 && hitGround.z > 0 && hitGround.z < 6)
+                        terrainColor = float3(1,0.65,0.28);
+                }
+                float gridWeight = (meridian ? 0.0f : 1.0f) - smoothstep(5.5f, 9.0f, radius);
                 terrainColor = lerp(terrainColor, float3(0.19f, 0.23f, 0.30f), gridIntensity * gridWeight * 0.68f);
                 terrainColor = lerp(terrainColor, float3(0.82f, 0.20f, 0.17f), axisX * gridWeight * 0.88f);
                 terrainColor = lerp(terrainColor, float3(0.18f, 0.43f, 0.82f), axisZ * gridWeight * 0.88f);
@@ -796,6 +838,25 @@ float4 PSMain(VSOutput input) : SV_Target {
             float3 diffuse = albedo * NdotL * 1.15f;
             float3 specular = float3(1, 1, 1) * spec * (inShadow ? 0.02f : 0.45f);
             float3 objCol = ambient + diffuse + specular;
+
+            if (meridian && hitType < 3) {
+                float3 local = (hitPosition-hitCenter)/max(GetEntityTransform(hitEntity).y,0.05);
+                float angle = atan2(local.x,local.z+1e-5);
+                float seam = abs(frac(angle*2.54648)-0.5);
+                float3 shell = float3(0.83,0.80,0.74);
+                float3 emission = 0;
+                if (hitType == 1) {
+                    if (seam < 0.022) shell *= 0.43;
+                    if (abs(local.x+0.11) < 0.072 && local.y > 0.045) shell *= 0.07;
+                    if (abs(local.y) < 0.036) shell *= 0.18;
+                } else {
+                    if (abs(local.y)<0.22 || abs(local.y)>0.58) shell *= 0.19;
+                    if (abs(local.y-0.05)<0.068 && seam>0.065)
+                        emission = float3(1,0.60,0.22);
+                    if (abs(local.y+0.4)<0.055) shell = float3(0.88,0.22,0.06);
+                }
+                objCol = shell * (float3(0.27,0.32,0.48) + NdotL*float3(1,0.65,0.36)) + emission + specular;
+            }
 
             // Selected Entity Glowing Outline (Unreal Yellow)
             if (hitEntity == int(Param3)) {
@@ -1004,9 +1065,9 @@ float4 PSMain(VSOutput input) : SV_Target {
             uint selId = uint(max(Param3, 0.0f));
             uint count = min(uint(max(Param7, 0.0f)), 8u);
 
-            if (rowIndex == selId && rowIndex < count) {
+            if (Param3 >= 0 && rowIndex == selId && rowIndex < count) {
                 panelCol = uiSelected;
-                if (px.x <= 4.0f || inRowY <= 0.035f || inRowY >= 0.965f) panelCol = uiAmber;
+                if (px.x <= 4.0f) panelCol = uiAccentBright;
             } else if ((rowIndex & 1u) == 1u && rowIndex < count) {
                 panelCol = uiToolbar;
             }
@@ -1132,6 +1193,21 @@ float4 PSMain(VSOutput input) : SV_Target {
         }
 
         if (px.x <= w - rightDockW + 1.0f) panelCol = uiBorder;
+        // A live top view in the empty inspector. One world unit spans 18 pixels.
+        if (selId < 0 && px.y > topBarH + 146 && px.y < topBarH + 366) {
+            float2 q = px - float2(w - rightDockW * 0.5,topBarH + 256);
+            if (abs(q.x) < rightDockW * 0.5 - 16) {
+                float2 grid = abs(frac(q/18+0.5)-0.5);
+                panelCol = min(grid.x,grid.y) < 0.03 ? uiRaised : uiCanvas;
+                if (min(abs(q.x),abs(q.y)) < 0.7) panelCol = uiBorder;
+                for (int k=0;k<int(Param7);++k) {
+                    float4 e = k==0?Entity0:k==1?Entity1:k==2?Entity2:k==3?Entity3:k==4?Entity4:k==5?Entity5:k==6?Entity6:Entity7;
+                    float dist = length(q-e.xz*18);
+                    if (dist < 4) panelCol = e.w==4 ? uiAmber : uiAccentBright;
+                }
+                if (length(q-float2(Param8,Param10)*18)<4) panelCol = float3(1,1,1);
+            }
+        }
         finalColor = panelCol;
     }
 

@@ -8,6 +8,16 @@ I built a Windows scene editor in C++20 with a Direct3D 12 viewport. The editor 
 
 **[Build the editor](build_windows.bat)** � [Rendering decisions](docs/RENDERING_PREVIEW.md) � [Architecture](ARCHITECTURE.md)
 
+![Meridian Observatory running in the Windows editor](docs/screenshots/meridian.png)
+
+## Meridian Observatory
+
+Move with the right mouse button and WASD. The observatory shells are editable geometry. The planet, rings, distant ridges and runway markings are shader effects. The empty inspector plots object positions in the XZ plane with one white camera marker and an amber light.
+
+The scene uses all eight slots. Choose **File > New** for a blank canvas. The entity named `Meridian_Base` selects the observatory environment. Removing it restores the standard sky and terrain style. The separate game runtime still launches Crystal Seeker.
+
+[Editor design in Figma](https://www.figma.com/design/yPLnvMFEwmxCIEtcFjq2hU?node-id=2-12) · [Frame pacing and raw data](docs/FRAME_PACING.md)
+
 ## Why a cube cast a round shadow
 
 The camera traced a box while the shadow ray traced a sphere. I moved both paths into [one HLSL routine](shaders/editor/EditorUI.hlsl) and closed the cylinder ends. The comparison also shows a change in ambient lighting. It documents appearance only. GPU timings are still open.
@@ -183,7 +193,7 @@ These controls are implemented in the editor loop. The viewport and scene are a 
 
 ## Performance
 
-No reproducible engine benchmark is published. The observed five-frame Direct3D 12 smoke run verifies that a window presented frames on one local GPU; it is not a throughput or frame-time benchmark.
+The [Meridian capture](docs/FRAME_PACING.md) measures editor frame intervals. The observed five-frame Direct3D 12 smoke run verifies that a window presented frames on one local GPU; it is not a throughput or frame-time benchmark.
 
 ## Repository layout
 
