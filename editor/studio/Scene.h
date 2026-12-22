@@ -24,6 +24,7 @@ struct Part {
     DirectX::XMFLOAT3 offset{};
     DirectX::XMFLOAT3 rotation{}, scale{1, 1, 1};
     float tiling = 1, normalStrength = 1, emissionGain = 2;
+    int parent = -1;
     unsigned inputs = 7;
     bool visible = true;
 };
@@ -51,6 +52,7 @@ struct Model {
     bool playing = true;
     unsigned sparks = 0;
     float speed = 1;
+    bool alpine = false;
     bool shadows = true, dust = false;
 };
 Model importScene(const std::filesystem::path& path);
@@ -58,3 +60,25 @@ Model importScene(const std::filesystem::path& path);
 void saveProject(const std::filesystem::path&, Model&);
 Model readProject(const std::filesystem::path&);
 void setEnvironment(Model&, const std::filesystem::path&);
+
+// A bounded forest keeps malformed files and drag operations out of recursive UI code.
+inline bool validForest(const Model& m) {
+    for (auto& p : m.parts) {
+        int depth = 0;
+        for (int i = p.parent; i != -1; i = m.parts[i].parent)
+            if (i < 0 || size_t(i) >= m.parts.size() || ++depth > 32)
+                return false;
+    }
+    return true;
+}
+inline bool setParent(Model& m, int child, int parent) {
+    if (child < 0 || size_t(child) >= m.parts.size())
+        return false;
+    auto& p = m.parts[child];
+    int previous = p.parent;
+    p.parent = parent;
+    if (validForest(m))
+        return true;
+    p.parent = previous;
+    return false;
+}

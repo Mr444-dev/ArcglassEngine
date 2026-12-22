@@ -2,6 +2,26 @@
 
 The Windows package starts Solstice. Keep Studio.hlsl, Orbit.lua, Inter.ttf and the three GLBs beside ArcglassStudio.exe. The executable contains the Arcglass icon. Direct3D compiles the shaders at launch. Check studio-error.log in the working directory on startup failure.
 
+## Five views of one frame
+
+Press F6 or click Frame lab. Press Left or Right, click a numbered view or choose Next. Drag to stop the camera and compare the same pixel across views. With Shadows enabled, look for the telescope shadow on the deck. F5 opens GPU timings.
+
+1. Base color displays the tinted texture before illumination.
+2. Surface normals map the shading direction into RGB after normal mapping.
+3. Sun and shadow displays the key light cosine multiplied by shadow visibility.
+4. Material response adds the GGX surface, ambient response and emission.
+5. Final composite resumes compute particles and blends the embers with depth testing.
+
+These are diagnostic views of one forward renderer. They reuse mesh draws and switch shader outputs. The first two skip the shadow map. All four diagnostic views suspend ember simulation. Profiling a view does not isolate a single instruction or estimate its cost.
+
+## Scene hierarchy
+
+The startup tour assigns parent links by mesh name. Blue folders own children, amber circles identify emissive surfaces, teal hexagons identify other parts and grey rows inherit hidden status. Expand Dock, Bearing, Rotator and Primary barrel. Move the barrel and watch the lens and rings follow it.
+
+Drag a row onto another part to assign its parent. Drop on Scene root to detach. Local offsets are preserved so an object can jump when changing parents. An inspector button navigates to the parent. Undo and redo include parenting. The forest rejects cycles, invalid indices and paths deeper than 32 links. The original glTF transforms remain baked. Importing an arbitrary GLB does not reconstruct an editable joint tree.
+
+The default sky uses procedural ridges, lake reflections and aurora in the background shader. It is not navigable terrain. Use ARCGLASS > Alpine sky to toggle it. Loading a panorama takes priority over the procedural sky.
+
 ## Controls
 
 Drag the scene to take over the camera, scroll to zoom and click a part to select it. Pause stops the camera. Stop in Lua studio also stops scripted motion. Toggle Gizmo and drag an axis tip with W for translation, E for rotation or R for scale. Ctrl+Z and Ctrl+Y traverse up to 100 part edits. The history excludes camera, scripts and global settings.
@@ -11,7 +31,7 @@ Drag the scene to take over the camera, scroll to zoom and click a part to selec
 * F4 opens a fixed GGX graph. Toggle the tint, roughness and emission paths and adjust values. The wiring is predefined. Save material exports factors, routing, normal gain, UV repetition and emission gain. Texture pixels belong to scenes.
 * F5 shows the last 300 samples with per pass statistics. Reset after changing settings. Export CSV replaces %TEMP%/ArcglassStudio-profile.csv.
 
-Save scene creates a version 3 .agscene snapshot with geometry, maps, camera, environment, animation samples, palette data, blend, transforms and effects. The reader accepts versions 1 and 2. A staged file replaces the destination after the stream closes. The ARCGLASS menu can recover the single shared %TEMP%/ArcglassStudio-recovery.agscene checkpoint. Dirty edits trigger a snapshot at a 30 second interval during editing. Camera motion alone, transient particle state and Lua code are excluded. Save scripts separately.
+Save scene creates a version 4 .agscene snapshot with geometry, maps, camera, environment, animation samples, palette data, blend, transforms and effects. Version 4 includes editable parent links and the alpine environment toggle. The reader accepts versions 1 through 3. A staged file replaces the destination after the stream closes. The ARCGLASS menu can recover the single shared %TEMP%/ArcglassStudio-recovery.agscene checkpoint. Dirty edits trigger a snapshot at a 30 second interval during editing. Camera motion alone, transient particle state and Lua code are excluded. Save scripts separately.
 
 ## Lua
 
@@ -49,15 +69,15 @@ Run ArcglassStudio.exe --capture-tour from a writable directory to produce solst
 
 | Interval in milliseconds | Median | p95 |
 | --- | ---: | ---: |
-| Scene GPU | 0.965 | 2.564 |
-| Particle compute | 0.033 | 0.368 |
-| Shadow atlas | 0.566 | 1.477 |
-| Sky and ground | 0.115 | 0.223 |
-| Geometry | 0.278 | 0.535 |
-| Ember draw | 0.003 | 0.006 |
-| CPU pose preparation | 0.076 | 0.504 |
-| Present and fence wait | 15.671 | 21.438 |
-| Frame interval | 16.656 | 24.539 |
+| Scene GPU | 2.156 | 2.864 |
+| Particle compute | 0.025 | 0.037 |
+| Shadow atlas | 0.532 | 0.545 |
+| Sky and lake | 1.211 | 1.556 |
+| Geometry | 0.433 | 0.745 |
+| Ember draw | 0.002 | 0.004 |
+| CPU pose preparation | 0.095 | 0.179 |
+| Present and fence wait | 15.983 | 16.886 |
+| Frame interval | 16.662 | 17.999 |
 
 Six D3D12 timestamps delimit five intervals. The first interval includes setup and the depth clear. UI, presentation, recording copies and CPU waits are outside the GPU total. The CPU pose timer excludes Lua and UI. Frame interval comes from ImGui DeltaTime. Synchronized presentation and a per frame fence serialize work. Percentiles use rank 285 of 300. Per-pass medians are independent. Raw samples are in [solstice.csv](measurements/solstice.csv). Earlier studio-gpu files describe an older Meridian build.
 
@@ -65,6 +85,7 @@ Six D3D12 timestamps delimit five intervals. The first interval includes setup a
 
 Run in the package directory.
 
+    .\ArcglassStudio.exe --verify-tree
     .\ArcglassStudio.exe --verify-ui
     .\ArcglassStudio.exe --verify-lua
     .\ArcglassStudio.exe --verify-studio Meridian.glb
@@ -72,9 +93,9 @@ Run in the package directory.
     .\ArcglassStudio.exe --verify-studio Flex.glb
     .\ArcglassStudio.exe --inspect
 
-UI verification injects ImGui events for X translation, rotation, scaling, selection, Copper, undo and redo at default dimensions. It bypasses OS dialogs. Lua verification checks 5000 calls and interruption of an endless loop. Scene checks cover material and snapshot round trips, malformed inputs and movement when animated. Flex also checks that changing blend changes mirrored positions. The checks do not compare GPU pixels with a numerical reference.
+The tree check covers inherited translation, rotation, scaling and visibility, detach, history, file round trips and rejection of a cyclic replacement. UI verification injects ImGui events for X translation, rotation, scaling, selection, Copper, undo and redo at default dimensions. It bypasses OS dialogs. Lua verification checks 5000 calls and interruption of an endless loop. Scene checks cover material and snapshot round trips, malformed inputs and movement when animated. Flex also checks that changing blend changes mirrored positions. The checks do not compare GPU pixels with a numerical reference.
 
-To record 360 RGBA frames at a fixed 24 Hz, use a fresh filename and allow 1.87 GB for the intermediate file. The recorder opens the profiler, graph and script windows on a schedule. Its timing values describe recording conditions.
+To record 360 RGBA frames at a fixed 24 Hz, use a fresh filename and allow 1.87 GB for the intermediate file. The recorder steps through Frame lab after three seconds and returns to the full scene. Its timing values describe recording conditions.
 
     .\ArcglassStudio.exe --record tour.rgba
     ffmpeg -f rawvideo -pix_fmt rgba -s 1440x900 -r 24 -i tour.rgba -c:v libx264 -pix_fmt yuv420p tour.mp4

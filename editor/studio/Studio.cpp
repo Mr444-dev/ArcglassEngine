@@ -101,7 +101,22 @@ struct Renderer {
     std::vector<XMFLOAT4X4> poseMatrices;
     float lastBlend = -1;
     float lastTime = -1;
+    int stage = 0;
+    std::vector<unsigned char> shown;
+    static XMMATRIX localMatrix(const Part& p) {
+        auto pivot = XMLoadFloat3(&p.center);
+        return XMMatrixTranslationFromVector(-pivot) * XMMatrixScalingFromVector(XMLoadFloat3(&p.scale)) *
+               XMMatrixRotationRollPitchYawFromVector(XMLoadFloat3(&p.rotation) * (XM_PI / 180)) *
+               XMMatrixTranslationFromVector(pivot + XMLoadFloat3(&p.offset));
+    }
+    XMMATRIX ancestors(const Part& p) const {
+        auto result = XMMatrixIdentity();
+        for (int i = p.parent; i != -1; i = model.parts[i].parent)
+            result *= localMatrix(model.parts[i]);
+        return result;
+    }
     void pose() {
+        shown.resize(model.parts.size());
         auto n = model.vertices.size();
         bool animated = !model.frames.empty();
         if (animated && model.playing)
@@ -123,10 +138,10 @@ struct Renderer {
         void* dst = nullptr;
         for (size_t i = 0; i < model.parts.size(); ++i) {
             auto& p = model.parts[i];
-            auto pivot = XMLoadFloat3(&p.center);
-            auto t = XMMatrixTranslationFromVector(-pivot) * XMMatrixScalingFromVector(XMLoadFloat3(&p.scale)) *
-                     XMMatrixRotationRollPitchYawFromVector(XMLoadFloat3(&p.rotation) * (XM_PI / 180)) *
-                     XMMatrixTranslationFromVector(pivot);
+            shown[i] = p.visible;
+            for (int j = p.parent; j >= 0; j = model.parts[j].parent)
+                shown[i] = shown[i] && model.parts[j].visible;
+            auto t = localMatrix(p) * ancestors(p);
             XMFLOAT4X4 current;
             XMStoreFloat4x4(&current, t);
             if (rig)
@@ -185,9 +200,9 @@ struct Renderer {
         int result = -1;
         for (int i = 0; i < int(model.parts.size()); i++) {
             auto& part = model.parts[i];
-            if (!part.visible)
+            if (!shown[i])
                 continue;
-            auto local = origin - XMLoadFloat3(&part.offset);
+            auto local = origin;
             for (unsigned j = 0; j < part.count; j += 3) {
                 auto* tri = posed.data() + part.first + j;
                 float distance;
@@ -357,7 +372,7 @@ struct Renderer {
     unsigned alive = 0;
     float clock = 0;
     void simulate(ID3D12GraphicsCommandList* c) {
-        const unsigned count = model.sparks;
+        const unsigned count = stage == 0 ? model.sparks : 0;
         if (!count) {
             alive = 0;
             return;
@@ -581,7 +596,7 @@ struct Renderer {
         light->Unmap(0, nullptr);
         c->SetGraphicsRootConstantBufferView(3, light->GetGPUVirtualAddress());
         graph.nodes[1] = {0, [&] {
-                              if (model.shadows) {
+                              if (model.shadows && stage != 1 && stage != 2) {
                                   D3D12_RESOURCE_BARRIER barrier{};
                                   barrier.Transition = {shadow.Get(), 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                         D3D12_RESOURCE_STATE_DEPTH_WRITE};
@@ -604,9 +619,8 @@ struct Renderer {
                                       depthPass.vp = cascade ? sun.nearVP : sun.matrix;
                                       depthPass.extra.z = rig ? unsigned(poseMatrices.size() - model.parts.size()) : 0;
                                       for (auto& part : model.parts)
-                                          if (part.visible) {
-                                              depthPass.offset = {part.offset.x, part.offset.y, part.offset.z,
-                                                                  rig ? float(model.vertices.size()) : 0};
+                                          if (shown[&part - model.parts.data()]) {
+                                              depthPass.offset = {0, 0, 0, rig ? float(model.vertices.size()) : 0};
                                               c->SetGraphicsRoot32BitConstants(0, sizeof(depthPass) / 4, &depthPass, 0);
                                               c->DrawInstanced(part.count, 1, part.first, 0);
                                           }
@@ -619,59 +633,63 @@ struct Renderer {
                                   c->SetPipelineState(pipeline.Get());
                               }
                           }};
-        graph.nodes[2] = {2, [&] {
-                              auto heap = shadowView.Get();
-                              c->SetDescriptorHeaps(1, &heap);
-                              c->SetGraphicsRootDescriptorTable(2, heap->GetGPUDescriptorHandleForHeapStart());
-                              // A far depth triangle supplies the studio backdrop inside the scene scissor.
-                              c->SetGraphicsRootShaderResourceView(1, atlas->GetGPUVirtualAddress());
-                              k.ground = {center.x, floorY, center.z, model.shadows ? radius : 0};
-                              k.offset = {yaw, pitch, 0, 0};
-                              k.settings.z = exposure;
-                              k.maps.w = model.environment;
-                              k.extra.x = model.environment;
-                              k.extra.z = model.dust ? 1 : 0;
-                              k.extra.w = unsigned(GetTime() * 1000);
-                              for (auto& p : model.parts) {
-                                  if (!p.visible)
-                                      continue;
-                                  float lift = std::max(0.f, p.center.y + p.offset.y - p.extent.y - floorY);
-                                  float width = std::max(p.extent.x, p.extent.z);
-                                  XMFLOAT4 candidate{p.center.x + p.offset.x, p.center.z + p.offset.z, width,
-                                                     expf(-9 * lift / radius)};
-                                  for (auto& spot : k.footprints)
-                                      if (spot.z * spot.w < candidate.z * candidate.w)
-                                          std::swap(candidate, spot);
-                              }
-                              k.settings.w = ratio;
-                              c->SetGraphicsRoot32BitConstants(0, sizeof(k) / 4, &k, 0);
-                              c->DrawInstanced(3, 1, 0, 0);
-                          }};
-        graph.nodes[3] = {
-            6, [&] {
-                for (int i = 0; i < int(model.parts.size()); i++) {
-                    auto& part = model.parts[i];
-                    if (!part.visible)
+        graph.nodes[2] = {
+            2, [&] {
+                auto heap = shadowView.Get();
+                c->SetDescriptorHeaps(1, &heap);
+                c->SetGraphicsRootDescriptorTable(2, heap->GetGPUDescriptorHandleForHeapStart());
+                // A far depth triangle supplies the studio backdrop inside the scene scissor.
+                c->SetGraphicsRootShaderResourceView(1, atlas->GetGPUVirtualAddress());
+                k.ground = {center.x, floorY, center.z, model.shadows && stage != 1 && stage != 2 ? radius : 0};
+                k.offset = {yaw, pitch, model.alpine ? 1.f : 0.f, 0};
+                k.settings.z = exposure;
+                k.maps.w = model.environment;
+                k.extra.x = model.environment;
+                k.extra.z = model.dust ? 1 : 0;
+                k.extra.w = unsigned(GetTime() * 1000);
+                for (auto& p : model.parts) {
+                    if (!shown[&p - model.parts.data()])
                         continue;
-                    auto& m = part.surface;
-                    k.extra.z = rig ? unsigned(poseMatrices.size() - model.parts.size()) : 0;
-                    k.extra.y = part.emissive;
-                    k.footprints[0] = {part.tiling, part.normalStrength, part.emissionGain, 0};
-                    k.maps = part.maps;
-                    k.offset = {part.offset.x, part.offset.y, part.offset.z, rig ? float(model.vertices.size()) : 0};
-                    k.base = part.inputs & 1 ? XMFLOAT4(m.color) : XMFLOAT4(1, 1, 1, 1);
-                    if (!(part.inputs & 2))
-                        k.maps.y = 0;
-                    if (!(part.inputs & 4))
-                        k.footprints[0].z = 0;
-                    k.glowMetal = {m.glow[0], m.glow[1], m.glow[2], m.metal};
-                    k.settings = {part.inputs & 2 ? m.rough : .5f, i == selected ? 1.f : 0.f, exposure, 0};
-                    c->SetGraphicsRoot32BitConstants(0, sizeof(k) / 4, &k, 0);
-                    c->DrawInstanced(part.count, 1, part.first, 0);
+                    auto pos = XMVector3TransformCoord(XMLoadFloat3(&p.center),
+                                                       XMLoadFloat4x4(&cached[&p - model.parts.data()]));
+                    float lift = std::max(0.f, XMVectorGetY(pos) - p.extent.y - floorY);
+                    float width = std::max(p.extent.x, p.extent.z);
+                    XMFLOAT4 candidate{XMVectorGetX(pos), XMVectorGetZ(pos), width, expf(-9 * lift / radius)};
+                    for (auto& spot : k.footprints)
+                        if (spot.z * spot.w < candidate.z * candidate.w)
+                            std::swap(candidate, spot);
                 }
+                k.settings.w = ratio;
+                c->SetGraphicsRoot32BitConstants(0, sizeof(k) / 4, &k, 0);
+                c->DrawInstanced(3, 1, 0, 0);
             }};
+        graph.nodes[3] = {6, [&] {
+                              for (int i = 0; i < int(model.parts.size()); i++) {
+                                  auto& part = model.parts[i];
+                                  if (!shown[i])
+                                      continue;
+                                  auto& m = part.surface;
+                                  k.extra.z = rig ? unsigned(poseMatrices.size() - model.parts.size()) : 0;
+                                  k.extra.y = part.emissive;
+                                  k.ground.x = model.alpine ? 1.f : 0.f;
+                                  k.ground.z = part.name == "Front lens" ? 1.f : 0.f;
+                                  k.footprints[0] = {part.tiling, part.normalStrength, part.emissionGain, float(stage)};
+                                  k.maps = part.maps;
+                                  k.offset = {0, 0, 0, rig ? float(model.vertices.size()) : 0};
+                                  k.base = part.inputs & 1 ? XMFLOAT4(m.color) : XMFLOAT4(1, 1, 1, 1);
+                                  if (!(part.inputs & 2))
+                                      k.maps.y = 0;
+                                  if (!(part.inputs & 4))
+                                      k.footprints[0].z = 0;
+                                  k.glowMetal = {m.glow[0], m.glow[1], m.glow[2], m.metal};
+                                  k.settings = {part.inputs & 2 ? m.rough : .5f, i == selected ? 1.f : 0.f, exposure,
+                                                0};
+                                  c->SetGraphicsRoot32BitConstants(0, sizeof(k) / 4, &k, 0);
+                                  c->DrawInstanced(part.count, 1, part.first, 0);
+                              }
+                          }};
         graph.nodes[4] = {9, [&] {
-                              if (model.sparks) {
+                              if (model.sparks && stage == 0) {
                                   c->SetGraphicsRootShaderResourceView(5, motes->GetGPUVirtualAddress());
                                   k.settings = {float(GetTime()) * model.speed, ratio, 0, 0};
                                   c->SetPipelineState(particles.Get());
@@ -793,8 +811,31 @@ struct Workspace {
     };
     std::deque<Trace> trace;
     double checkpoint = 0;
+    bool lesson = false;
+    int lessonIndex = 0;
     bool dirty = false, orbit = false;
     float time = 0;
+    void reparent(Renderer& r, int child, int parent) {
+        auto& m = r.model;
+        if (child < 0 || size_t(child) >= m.parts.size())
+            return;
+        Part before = m.parts[child];
+        if (before.parent == parent)
+            return;
+        if (!setParent(m, child, parent)) {
+            message = "Cannot create a cycle or exceed 32 levels.";
+            return;
+        }
+        if (undo.size() == 100)
+            undo.erase(undo.begin());
+        undo.push_back({child, before, m.parts[child]});
+        redo.clear();
+        dirty = true;
+        watched = -1;
+        selected = child;
+        original = m.parts[child];
+        message = parent < 0 ? "Detached" : "Attached to " + m.parts[parent].name;
+    }
     void showcase(Renderer& r) {
         open(r, home / "Solstice.glb");
         if (name != "Solstice.glb")
@@ -802,6 +843,33 @@ struct Workspace {
         showGizmo = false;
         orbit = true;
         time = 0;
+        r.model.alpine = true;
+        auto& parts = r.model.parts;
+        std::unordered_map<std::string, int> nodes;
+        for (int i = 0; i < int(parts.size()); ++i)
+            nodes.emplace(parts[i].name, i);
+        for (auto& p : parts) {
+            const auto& n = p.name;
+            if (n == "Dock")
+                continue;
+            std::string parent = "Dock";
+            if (n == "Rotator" || n == "Power bus" || n.starts_with("Azimuth") || n.starts_with("Tracker"))
+                parent = "Bearing";
+            if (n.starts_with("Fork") || n.starts_with("Collar") || n == "Primary barrel")
+                parent = "Rotator";
+            if (n.starts_with("Retention") || n == "Copper bezel" || n == "Optical baffle" || n == "Front lens" ||
+                n == "Lens rim")
+                parent = "Primary barrel";
+            if (n.starts_with("Guide light") || n.starts_with("Deck inlay") || n.starts_with("Relay"))
+                parent = "Deck";
+            if (n.starts_with("Encoder"))
+                parent = "Tracker 0";
+            if (nodes.contains(parent))
+                p.parent = nodes.at(parent);
+        }
+        if (!validForest(r.model))
+            for (auto& p : parts)
+                p.parent = -1;
         r.model.dust = true;
         r.model.sparks = 640;
         loadSource(home / "Orbit.lua");
@@ -1007,10 +1075,10 @@ struct Workspace {
     Part baseline;
     int watched = -1;
     static bool changed(const Part& a, const Part& b) {
-        return a.inputs != b.inputs || a.visible != b.visible || memcmp(&a.surface, &b.surface, sizeof(Material)) ||
-               memcmp(&a.rotation, &b.rotation, 12) || memcmp(&a.offset, &b.offset, 12) ||
-               memcmp(&a.scale, &b.scale, 12) || a.tiling != b.tiling || a.normalStrength != b.normalStrength ||
-               a.emissionGain != b.emissionGain;
+        return a.parent != b.parent || a.inputs != b.inputs || a.visible != b.visible ||
+               memcmp(&a.surface, &b.surface, sizeof(Material)) || memcmp(&a.rotation, &b.rotation, 12) ||
+               memcmp(&a.offset, &b.offset, 12) || memcmp(&a.scale, &b.scale, 12) || a.tiling != b.tiling ||
+               a.normalStrength != b.normalStrength || a.emissionGain != b.emissionGain;
     }
     void historyStep(Model& model, bool forward) {
         auto& from = forward ? redo : undo;
@@ -1049,7 +1117,7 @@ struct Workspace {
     float units{};
     bool manipulate(Renderer& r, D3D12_VIEWPORT vp) {
         auto& p = r.model.parts[selected];
-        if (!r.cameraReady || !showGizmo || !p.visible) {
+        if (!r.cameraReady || !showGizmo || !p.visible || !r.shown[selected]) {
             axis = -1;
             return false;
         }
@@ -1058,14 +1126,16 @@ struct Workspace {
             return ImVec2(vp.TopLeftX + (XMVectorGetX(clip) + 1) * vp.Width * .5f,
                           vp.TopLeftY + (1 - XMVectorGetY(clip)) * vp.Height * .5f);
         };
-        auto world = XMLoadFloat3(&p.center) + XMLoadFloat3(&p.offset);
+        auto parentSpace = p.parent < 0 ? XMMatrixIdentity() : XMLoadFloat4x4(&r.cached[p.parent]);
+        auto world = XMVector3TransformCoord(XMLoadFloat3(&p.center), XMLoadFloat4x4(&r.cached[selected]));
         auto origin = project(world);
         auto& io = GetIO();
         auto draw = GetBackgroundDrawList();
         draw->PushClipRect({vp.TopLeftX, vp.TopLeftY}, {vp.TopLeftX + vp.Width, vp.TopLeftY + vp.Height});
         bool used = axis >= 0;
         for (int i = 0; i < 3; i++) {
-            auto end = project(world + XMVectorSet(i == 0, i == 1, i == 2, 0) * r.radius * .1f);
+            auto end = project(world + XMVector3TransformNormal(XMVectorSet(i == 0, i == 1, i == 2, 0), parentSpace) *
+                                           r.radius * .1f);
             float dx = end.x - origin.x, dy = end.y - origin.y, len = std::hypot(dx, dy);
             if (len < .1f)
                 continue;
@@ -1148,6 +1218,7 @@ struct Workspace {
             }
             r.load(file);
             if (file.extension() == ".hdr") {
+                dirty = true;
                 message = "HDR environment loaded";
                 return;
             }
@@ -1185,8 +1256,18 @@ struct Workspace {
         float bottom = h > 560 ? 114.f : 0;
         float height = std::max(1.f, h - 59 - bottom);
         tools(hwnd, r);
+        if (IsKeyPressed(ImGuiKey_F6))
+            lesson = !lesson;
+        if (lesson && !GetIO().WantTextInput) {
+            if (IsKeyPressed(ImGuiKey_RightArrow))
+                lessonIndex = std::min(4, lessonIndex + 1);
+            if (IsKeyPressed(ImGuiKey_LeftArrow))
+                lessonIndex = std::max(0, lessonIndex - 1);
+        }
+        r.stage = lesson ? (lessonIndex + 1) % 5 : 0;
         auto options = [&] {
-            return std::tuple(r.model.speed, r.model.sparks, r.model.shadows, r.model.dust, r.model.blend, exposure);
+            return std::tuple(r.model.speed, r.model.sparks, r.model.shadows, r.model.dust, r.model.alpine,
+                              r.model.blend, exposure);
         };
         auto prior = options();
         if (dirty && GetTime() - checkpoint >= 30) {
@@ -1196,6 +1277,41 @@ struct Workspace {
             name = old;
             if (!dirty)
                 message = "Recovery snapshot in %TEMP%";
+        }
+        if (lesson) {
+            const char* labels[] = {"Base color", "Surface normals", "Sun and shadow", "Material response",
+                                    "Final composite"};
+            const char* detail[] = {"Inspect texture and tint before lighting.",
+                                    "RGB encodes the direction of each surface.",
+                                    "The key light compares depth in two shadow cascades.",
+                                    "GGX combines direct light, reflections and emission.",
+                                    "Compute particles blend over the depth tested scene."};
+            SetNextWindowPos({left + 12, 59 + height - 128});
+            SetNextWindowSize({std::max(200.f, mid - 24), 116});
+            Begin("##lesson", nullptr,
+                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+            TextColored(mint, "FRAME LAB    /    0%d   of   05", lessonIndex + 1);
+            SameLine();
+            TextUnformatted(labels[lessonIndex]);
+            TextWrapped("%s", detail[lessonIndex]);
+            for (int i = 0; i < 5; i++) {
+                if (i)
+                    SameLine();
+                PushID(310 + i);
+                PushStyleColor(ImGuiCol_Button,
+                               i == lessonIndex ? ImVec4(.05f, .46f, .40f, 1) : ImVec4(.14f, .17f, .22f, 1));
+                if (Button(std::to_string(i + 1).c_str(), {32, 24}))
+                    lessonIndex = i;
+                PopStyleColor();
+                PopID();
+            }
+            SameLine();
+            if (Button("Next >"))
+                lessonIndex = (lessonIndex + 1) % 5;
+            SameLine();
+            if (Button("Exit"))
+                lesson = false;
+            End();
         }
         panel("Header", 0, 0, w, 57);
         if (Button("ARCGLASS"))
@@ -1207,6 +1323,8 @@ struct Workspace {
             MenuItem("Profiler", "F5", &profiler);
             if (MenuItem("Recover snapshot"))
                 open(r, fs::temp_directory_path() / "ArcglassStudio-recovery.agscene");
+            MenuItem("Frame lab", "F6", &lesson);
+            MenuItem("Alpine sky", nullptr, &r.model.alpine);
             if (MenuItem("Start tour"))
                 showcase(r);
             if (MenuItem("Solstice scene"))
@@ -1308,37 +1426,81 @@ struct Workspace {
                 filter.Build();
             Separator();
             BeginChild("Nodes");
-            std::string group;
-            bool expanded = true;
-            for (int i = 0; i < int(parts.size()); ++i) {
-                auto& part = parts[i];
-                auto category = part.group.empty() ? std::string("Scene root") : part.group;
-                if (!filter.PassFilter(part.name.c_str()))
-                    continue;
-                if (category != group) {
-                    group = category;
-                    PushID(i);
-                    expanded = CollapsingHeader(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
-                    PopID();
+            std::vector<std::vector<int>> children(parts.size() + 1);
+            for (int i = 0; i < int(parts.size()); ++i)
+                children[parts[i].parent + 1].push_back(i);
+            auto drop = [&](int target) {
+                if (BeginDragDropTarget()) {
+                    if (auto payload = AcceptDragDropPayload("STUDIO_PART"))
+                        reparent(r, *static_cast<const int*>(payload->Data), target);
+                    EndDragDropTarget();
                 }
-                if (!expanded && !filter.IsActive())
-                    continue;
+            };
+            Selectable("Scene root    /    detach", false);
+            drop(-1);
+            auto row = [&](auto&& self, int i, int depth) -> void {
+                auto& p = parts[i];
+                auto& list = children[i + 1];
+                bool folder = !list.empty(),
+                     lit = p.emissive || p.surface.glow[0] + p.surface.glow[1] + p.surface.glow[2] > .01f;
+                bool active = p.visible;
+                for (int j = p.parent; j >= 0; j = parts[j].parent)
+                    active &= parts[j].visible;
                 PushID(i);
-                auto cursor = GetCursorScreenPos();
-                if (Selectable("##mesh", selected == i, 0, {0, 22})) {
+                auto color = !active  ? IM_COL32(105, 115, 131, 255)
+                             : folder ? IM_COL32(114, 179, 255, 255)
+                             : lit    ? IM_COL32(255, 185, 92, 255)
+                                      : IM_COL32(87, 218, 191, 255);
+                auto at = GetCursorScreenPos();
+                auto flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow |
+                             ImGuiTreeNodeFlags_NoTreePushOnOpen;
+                if (selected == i)
+                    flags |= ImGuiTreeNodeFlags_Selected;
+                if (!folder || filter.IsActive())
+                    flags |= ImGuiTreeNodeFlags_Leaf;
+                if (depth == 0 || p.name == "Bearing" || p.name == "Rotator" || p.name == "Primary barrel")
+                    flags |= ImGuiTreeNodeFlags_DefaultOpen;
+                PushStyleColor(ImGuiCol_Text, active ? IM_COL32(221, 230, 242, 255) : color);
+                bool expanded = TreeNodeEx("##item", flags, "     %s", p.name.c_str());
+                PopStyleColor();
+                if (IsItemClicked() && !IsItemToggledOpen()) {
                     selected = i;
-                    original = part;
+                    original = p;
                 }
-                auto* draw = GetWindowDrawList();
-                ImVec2 c{cursor.x + 14, cursor.y + 11};
-                auto ink = part.visible ? IM_COL32(102, 219, 196, 255) : IM_COL32(92, 99, 110, 255);
-                draw->AddNgon(c, 7, ink, 6, 1.5f);
-                draw->AddLine({c.x - 6, c.y - 3}, c, ink);
-                draw->AddLine({c.x + 6, c.y - 3}, c, ink);
-                draw->AddLine(c, {c.x, c.y + 7}, ink);
-                draw->AddText({cursor.x + 32, cursor.y + 3}, part.visible ? IM_COL32_WHITE : ink, part.name.c_str());
+                if (BeginDragDropSource()) {
+                    SetDragDropPayload("STUDIO_PART", &i, sizeof(i));
+                    Text("Parent %s to...", p.name.c_str());
+                    EndDragDropSource();
+                }
+                drop(i);
+                if (IsItemHovered())
+                    SetTooltip("%s   /   %zu children\nDrag onto a part to attach or Scene root to detach.",
+                               p.name.c_str(), list.size());
+                auto draw = GetWindowDrawList();
+                ImVec2 c{at.x + GetTreeNodeToLabelSpacing() + 8, at.y + GetTextLineHeight() * .5f};
+                if (folder) {
+                    draw->AddRectFilled({c.x - 6, c.y - 4}, {c.x + 6, c.y + 5}, color, 2);
+                    draw->AddRectFilled({c.x - 6, c.y - 6}, {c.x, c.y - 2}, color, 1);
+                } else if (lit) {
+                    draw->AddCircleFilled(c, 3, color);
+                    draw->AddCircle(c, 6, color);
+                } else
+                    draw->AddNgon(c, 6, color, 6, 1.6f);
+                if (folder && expanded && !filter.IsActive()) {
+                    Indent(13);
+                    for (auto j : list)
+                        self(self, j, depth + 1);
+                    Unindent(13);
+                }
                 PopID();
-            }
+            };
+            if (filter.IsActive()) {
+                for (int i = 0; i < int(parts.size()); i++)
+                    if (filter.PassFilter(parts[i].name.c_str()))
+                        row(row, i, 0);
+            } else
+                for (int i : children[0])
+                    row(row, i, 0);
             EndChild();
             End();
         }
@@ -1360,7 +1522,7 @@ struct Workspace {
             TextWrapped("%s", part.name.c_str());
             TextColored(dim, "%u triangles", part.count / 3);
             Checkbox("Visible", &part.visible);
-            TextColored(dim, mode == 0   ? "World offset    /    X   Y   Z"
+            TextColored(dim, mode == 0   ? "Local offset    /    X   Y   Z"
                              : mode == 1 ? "Rotation    /    degrees"
                                          : "Scale    /    X   Y   Z");
             SetNextItemWidth(-1);
@@ -1438,12 +1600,27 @@ struct Workspace {
                 if (Button("Stop"))
                     r.model.sparks = 0;
             }
+            if (part.parent >= 0) {
+                TextDisabled("Parent");
+                SameLine();
+                if (Button(parts[part.parent].name.c_str())) {
+                    selected = part.parent;
+                    original = parts[selected];
+                }
+                if (Button("Detach to scene root"))
+                    reparent(r, selected, -1);
+            }
             TextWrapped("%s", message.c_str());
             EndChild();
             End();
         }
         if (bottom) {
             panel("Telemetry", left, h - bottom + 1, mid, bottom - 1);
+            if (Button(lesson ? "Exit lab" : "Frame lab")) {
+                lesson = !lesson;
+                lessonIndex = 0;
+            }
+            SameLine();
             if (Button("Profiler"))
                 profiler = !profiler;
             SameLine();
@@ -1490,8 +1667,9 @@ struct Workspace {
         record(r.model);
         if (prior != options())
             dirty = true;
-        GetBackgroundDrawList()->AddText({left + 18, 59 + height - 32}, IM_COL32(178, 199, 210, 255),
-                                         "Click to select     Drag to orbit     Scroll to zoom");
+        if (!lesson)
+            GetBackgroundDrawList()->AddText({left + 18, 59 + height - 32}, IM_COL32(178, 199, 210, 255),
+                                             "Click to select     Drag to orbit     Scroll to zoom");
         return {left, 59, mid, height, 0, 1};
     }
 };
@@ -1618,6 +1796,54 @@ int main(int argc, char** argv) try {
     SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
     SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon);
     workspace.original = renderer.model.parts.front();
+    if (argc == 2 && std::string(argv[1]) == "--verify-tree") {
+        auto& m = renderer.model;
+        auto checkTree = [](bool pass) {
+            if (!pass)
+                throw std::runtime_error("Hierarchy validation failed");
+        };
+        workspace.reparent(renderer, 1, 0);
+        workspace.reparent(renderer, 2, 1);
+        checkTree(!setParent(m, 0, 2) && !setParent(m, 1, 1) && !setParent(m, 2, 90000));
+        auto& root = m.parts[0];
+        auto& leaf = m.parts[2];
+        root.offset.x = 2;
+        m.parts[1].offset.z = 3;
+        renderer.pose();
+        auto j = leaf.first;
+        auto original = XMLoadFloat3(&m.vertices[j].position);
+        auto world = XMLoadFloat3(&renderer.posed[j].position);
+        checkTree(XMVectorGetX(XMVector3Length(world - original - XMVectorSet(2, 0, 3, 0))) < .0001f);
+        root.scale = {2, 2, 2};
+        root.rotation.y = 90;
+        root.visible = false;
+        renderer.pose();
+        checkTree(!renderer.shown[1] && !renderer.shown[2]);
+        auto expected = XMVector3TransformCoord(original + XMVectorSet(0, 0, 3, 0), Renderer::localMatrix(root));
+        checkTree(XMVectorGetX(XMVector3Length(expected - XMLoadFloat3(&renderer.posed[j].position))) < .0001f);
+        workspace.reparent(renderer, 2, -1);
+        checkTree(leaf.parent == -1);
+        workspace.historyStep(m, false);
+        checkTree(leaf.parent == 1);
+        workspace.historyStep(m, true);
+        checkTree(leaf.parent == -1);
+        workspace.historyStep(m, false);
+        m.alpine = true;
+        auto path = fs::temp_directory_path() / ("studio-tree-" + std::to_string(GetCurrentProcessId()) + ".agscene");
+        saveProject(path, m);
+        auto copy = readProject(path);
+        checkTree(copy.alpine && copy.parts[2].parent == 1 && copy.parts[1].parent == 0);
+        copy.parts[0].parent = 2;
+        bool rejected = false;
+        try {
+            saveProject(path, copy);
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        checkTree(rejected && readProject(path).parts[0].parent == -1);
+        fs::remove(path);
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "--verify-lua") {
         auto& script = workspace.script;
         if (!script.start(renderer.model))
@@ -1719,16 +1945,18 @@ int main(int argc, char** argv) try {
             if (desc.width != 1440 || desc.height != 900)
                 throw std::runtime_error("Recording needs 1440 x 900.");
             GetIO().DeltaTime = 1.f / 24;
-            workspace.profiler = workspace.head >= 96 && workspace.head < 192;
-            workspace.graph = workspace.head >= 192 && workspace.head < 264;
-            workspace.console = workspace.head >= 264 && workspace.head < 320;
+            workspace.lesson = workspace.head >= 72 && workspace.head < 312;
+            workspace.lessonIndex = workspace.lesson ? (workspace.head - 72) / 48 : 0;
+            workspace.profiler = false;
+            workspace.graph = false;
+            workspace.console = false;
         }
         NewFrame();
         if (workspace.orbit) {
             workspace.time += std::min(.05f, GetIO().DeltaTime);
             float t = workspace.time;
             workspace.yaw = .20f + .94f * sinf(t * .38f);
-            workspace.pitch = .32f + .17f * cosf(.5f * t);
+            workspace.pitch = .116f + .097f * cosf(.5f * t);
             workspace.zoom = 2.24f + .24f * cosf(.58f * t);
         }
 

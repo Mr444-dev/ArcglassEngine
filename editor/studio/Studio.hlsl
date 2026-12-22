@@ -75,6 +75,65 @@ float3 brdf(float3 N,float3 V,float3 L,float3 f0,float rough,float metal,float3 
     float3 f=f0+(1-f0)*pow(1-vh,5);
     return ((1-f)*(1-metal)*albedo/3.141593 + d*g*f/max(4*nv*nl,.0001))*nl;
 }
+// A polar caldera, rendered analytically from the camera ray.
+float hash21(float2 p){
+    float3 q=frac(p.xyx*float3(.1031,.103,.0973));
+    q+=dot(q,q.yzx+33.33);
+    return frac((q.x+q.y)*q.z);
+}
+float noise2(float2 p){
+    float2 i=floor(p),f=frac(p); f=f*f*(3-2*f);
+    return lerp(lerp(hash21(i),hash21(i+float2(1,0)),f.x),
+                lerp(hash21(i+float2(0,1)),hash21(i+1),f.x),f.y);
+}
+float fractal(float2 p){
+    float v=0,w=.52;
+    [loop]for(int i=0;i<5;i++){
+        v+=w*noise2(p);p=mul(float2x2(1.7,-1.23,1.23,1.7),p)+7.1;w*=.49;
+    }
+    return v;
+}
+float3 basin(float3 ray,float time){
+    float2 bearing=normalize(ray.xz+1e-6);
+    float h=ray.y+.122;
+    bool water=h<0;
+    float wave=0;
+    if(water){
+        float2 p=bearing/max(.018,-h);
+        wave=noise2(p*float2(13,95)+time*.58)*.6+noise2(p*float2(46,235)-time)*.4;
+        h=-h*(.94+.08*wave)+.012*(wave-.5);
+        bearing.x+=(wave-.5)*.021;
+    }
+    float3 horizon=float3(.95,.50,.31);
+    float3 sky=lerp(horizon,float3(.14,.26,.45),smoothstep(.0,.24,h));
+    sky=lerp(sky,float3(.013,.034,.099),smoothstep(.18,.48,h));
+    float3 dir=float3(bearing.x,h,bearing.y);
+    float lightDist=length(dir-float3(-.84,.182,-.543));
+    sky+=float3(1,.63,.3)*(.6*exp(-7*lightDist)+.9*(1-smoothstep(.038,.041,lightDist)));
+    float2 lon=bearing*2;
+    float arc=.32+.086*sin(3*lon.x+time*.12)+.07*sin(5*lon.y-1);
+    float rays=fractal(lon*float2(22,4)+time*.075);
+    sky+=float3(.08,.70,.57)*exp(-abs(h-arc)*12)*rays*smoothstep(.16,.3,h);
+    sky+=pow(hash21(floor(float2(atan2(bearing.y,bearing.x),h)*740)),235)*smoothstep(.14,.31,h)*.8;
+    float cloud=fractal(lon*float2(2,1)+float2(time*.013,h*16));
+    sky=lerp(sky,float3(.99,.60,.45),smoothstep(.52,.84,cloud)*.48*(1-smoothstep(.12,.36,h)));
+    [loop]for(int j=0;j<3;j++){
+        float2 p=bearing*(3.4+j*1.6)+j*12.3;
+        float ridge=fractal(p);
+        float profile=(.016+.263*ridge-.039*j)+.019*noise2(p*54);
+        if(h<profile){
+            float strata=fractal(p*float2(13,19)+float2(h*44,-h*13));
+            float snow=smoothstep(.49,.81,strata+(h-profile)*4+.18);
+            float3 rock=lerp(float3(.21,.24,.37),float3(.026,.075,.117),j*.5);
+            rock+=float3(.24,.18,.18)*strata*strata;
+            float3 ice=lerp(float3(.88,.71,.67),float3(.37,.58,.72),j*.5);
+            sky=lerp(rock,ice,.74*snow);sky=lerp(sky,float3(.26,.31,.43),.28);
+            sky+=float3(.38,.23,.20)*exp(-h*17)*(1-j*.4);
+        }
+    }
+    if(water)sky=lerp(sky*float3(.35,.52,.62),float3(.015,.062,.105),smoothstep(.03,.54,h))*(.88+.21*wave);
+    return sky;
+}
 float4 ps(V v):SV_TARGET {
     if(settings.w>0){
         float2 uv=v.world.xy;
@@ -89,6 +148,7 @@ float4 ps(V v):SV_TARGET {
         float3 front=-float3(sin(offset.x)*cos(offset.y),sin(offset.y),cos(offset.x)*cos(offset.y));
         float3 right=normalize(cross(front,float3(0,1,0)));
         float3 ray=normalize(front+.798*(uv.x*right-uv.y*cross(right,front)));
+        if(offset.z>0)sky=basin(ray,extra.w*.001);
         if(maps.w){
             float3 hdr=panorama(maps.w,ray)*settings.z;
             sky=pow(hdr/(1+hdr),1/2.2);
@@ -103,7 +163,10 @@ float4 ps(V v):SV_TARGET {
                 float dist=length(camera.xz+ray.xz*t-spot.xy)/max(.0001,spot.z);
                 shade=max(shade,spot.w*(1-smoothstep(.55,1.35,dist)));
             }
-            if(t>0)sky=floorCol*(1-.46*shade)*lerp(.42,1,visibility(camera.xyz+t*ray));
+            if(t>0&&offset.z>0){
+                float wet=1-smoothstep(.42,.85,length(d));
+                sky=lerp(sky,float3(.022,.064,.091),wet*.73)*lerp(1,visibility(camera.xyz+t*ray),wet*.52);
+            }else if(t>0)sky=floorCol*(1-.46*shade)*lerp(.42,1,visibility(camera.xyz+t*ray));
         }
         if(extra.z){
             float time=extra.w*.001;
@@ -127,12 +190,16 @@ float4 ps(V v):SV_TARGET {
         bump.xy*=footprints[0].y;float scale=rsqrt(max(1e-16,max(dot(T,T),dot(B,B))));
         N=normalize(N*bump.z+(T*bump.x+B*bump.y)*scale);
     }
+    if(footprints[0].w==1)return float4(pow(albedo,1/2.2),1);
+    if(footprints[0].w==2)return float4(N*.5+.5,1);
+    if(footprints[0].w==3)return float4(lerp(float3(.045,.085,.16),float3(.95,.78,.55),visibility(v.world)*saturate(dot(N,normalize(float3(-.6,.8,.42))))),1);
     float3 f0=lerp(.04,albedo,metal);
     float3 key=normalize(float3(-.6,.8,.42));
     float3 rim=normalize(float3(.45,.32,-.8));
     float3 r=reflect(-eye,N);
     float3 env=lerp(float3(.055,.042,.065),float3(.45,.65,.95),saturate(r.y*.7+.4));
     env+=float3(1,.64,.34)*pow(saturate(1-abs(r.y-.15)),18)*(1-rough)*2;
+    if(ground.x>0)env=lerp(float3(.06,.13,.20),float3(.98,.45,.21),exp(-abs(r.y)*6))+float3(.08,.27,.39)*saturate(r.y);
     if(extra.x>0){
         float lod=rough*3;
         uint a=lod<1?extra.x:lod<2?levels.x:levels.y;
@@ -146,6 +213,11 @@ float4 ps(V v):SV_TARGET {
     c*=sampleMap(maps.w,v.uv).r;
     c+=emissionMetal.rgb*footprints[0].z*pow(sampleMap(extra.y,v.uv).rgb,2.2);
     c+=settings.y*float3(.06,.68,.54)*pow(1-saturate(dot(N,eye)),3);
+    if(ground.z>0&&ground.x>0){
+        float edge=pow(1-saturate(dot(N,eye)),2);
+        float glint=pow(saturate(dot(r,normalize(float3(-.3,.28,.97)))),32);
+        c+=float3(.025,.17,.32)*(.25+.7*edge)+float3(.17,.95,1.3)*glint;
+    }
     c*=settings.z;
     c=saturate((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14));
     return float4(pow(c,1/2.2),1);

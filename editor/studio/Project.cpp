@@ -42,9 +42,9 @@ struct Archive {
         bytes(v.data(), length);
     }
     void process(Model& m) {
-        unsigned id = 0x33475341;
+        unsigned id = 0x34475341;
         scalar(id);
-        valid(id == 0x33475341 || id == 0x31475341 || id == 0x32475341);
+        valid(id == 0x34475341 || id == 0x33475341 || id == 0x31475341 || id == 0x32475341);
         bool modern = id != 0x31475341;
         array(m.vertices, 6000000);
         array(m.atlas, 25165824);
@@ -65,9 +65,10 @@ struct Archive {
         for (float f : m.view)
             valid(std::isfinite(f));
         valid(m.view[2] >= .25f && m.view[2] <= 16 && m.view[3] >= .2f && m.view[3] <= 3);
-        unsigned shadows = unsigned(m.shadows) | (unsigned(m.dust) << 1);
+        unsigned shadows = unsigned(m.shadows) | (unsigned(m.dust) << 1) | (unsigned(m.alpine) << 2);
         scalar(shadows);
-        valid(shadows <= 3);
+        valid(shadows <= (id == 0x34475341 ? 7u : 3u));
+        m.alpine = (shadows & 4) != 0;
         m.shadows = (shadows & 1) != 0;
         m.dust = (shadows & 2) != 0;
         unsigned count = unsigned(m.parts.size());
@@ -100,8 +101,10 @@ struct Archive {
             }
             scalar(p.maps);
             scalar(p.emissive);
-            if (id == 0x33475341) {
+            if (id >= 0x33475341) {
                 scalar(p.inputs);
+                if (id == 0x34475341)
+                    scalar(p.parent);
                 valid(p.inputs <= 7);
             }
             map(p.emissive);
@@ -119,7 +122,7 @@ struct Archive {
                 valid(std::isfinite(f));
             valid(std::isfinite(p.surface.metal) && std::isfinite(p.surface.rough));
         }
-        valid(next == m.vertices.size());
+        valid(next == m.vertices.size() && validForest(m));
         if (modern) {
             scalar(m.sparks);
             scalar(m.speed);
@@ -136,7 +139,7 @@ struct Archive {
             for (auto& v : m.frames)
                 valid(std::isfinite(v.position.x) && std::isfinite(v.position.y) && std::isfinite(v.position.z));
         }
-        if (id == 0x33475341) {
+        if (id >= 0x33475341) {
             array(m.influences, 6000000);
             array(m.bones, 2000000);
             array(m.second, 2000000);

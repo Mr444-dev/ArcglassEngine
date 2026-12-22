@@ -6,13 +6,15 @@
 
 ## Arcglass Studio
 
-Solstice is a programmable observatory built in C++20 and Direct3D 12. Its 210 mesh parts share a viewport with Lua controls, a five pass GPU profiler and a compute particle simulation.
+Solstice is a programmable mountain observatory built in C++20 and Direct3D 12. Its 210 mesh parts share a viewport with Lua controls, a five pass GPU profiler and a compute particle simulation.
 
-![Studio tour with live profiling, material routing and Lua](docs/screenshots/studio-demo.gif)
+![Solstice and the five views of Frame lab](docs/screenshots/studio-demo.gif)
 
 **[Launch on Windows](run_editor.bat)** | [Studio guide](docs/STUDIO.md) | [Frame capture](docs/measurements/solstice.csv) | [Design reference](https://www.figma.com/design/yPLnvMFEwmxCIEtcFjq2hU?node-id=5-2)
 
 ### A two minute review
+
+**Start with F6.** Step through color, normals, direct light, material shading and the final composite. Press F6 again to exit. Open Dock > Bearing > Rotator and move Primary barrel. The lens, bezel and retaining rings inherit its transform. Drag a part onto another to change its parent. Drop it on Scene root to detach.
 
 1. Drag the viewport to hold the camera. Press **F5** and toggle Shadows. Reset the sample window after changing the scene. The two shadow passes share one timestamp interval.
 2. Open **F3**, change the frequency in [Orbit.lua](editor/studio/Orbit.lua) and press Run. Stop restores the authored transforms.
@@ -23,7 +25,7 @@ Solstice is a programmable observatory built in C++20 and Direct3D 12. Its 210 m
 
 ### What costs the most?
 
-On a GTX 1660 SUPER the median Solstice GPU interval was **0.965 ms** with 640 embers and both cascades. The shadow interval had the largest median at **0.566 ms**. Frame time reached **24.54 ms at p95** with synchronized presentation. [Measurement boundaries and limitations](docs/STUDIO.md#gpu-measurements) matter when comparing those figures.
+On a GTX 1660 SUPER the median Solstice GPU interval was **2.156 ms** with 640 embers and both cascades. The sky and lake pass had the largest median at **1.211 ms**. Frame time reached **18.00 ms at p95** with synchronized presentation. [Measurement boundaries and limitations](docs/STUDIO.md#gpu-measurements) matter when comparing those figures.
 
 ## Classic editor and runtime
 
