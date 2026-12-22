@@ -24,7 +24,7 @@ Published work on scalable atmosphere rendering and real-time cloudscapes inform
 
 ## Branding and type
 
-`engine/platform/resources/Arcglass.ico` contains seven PNG-backed Windows icon sizes from 16 to 256 pixels and is compiled into both executables as a Win32 resource. The UI uses the bundled Inter font rasterized into a compact monochrome 8x12 glyph table, avoiding any font download or runtime installation dependency. It is still a bitmap UI font, not DirectWrite or a scalable font atlas. Regenerate the multi-size icon from its checked-in standard-library Python generator with `py -3 scripts/generate_app_icon.py` from the repository root.
+`engine/platform/resources/Arcglass.ico` contains nine PNG-backed Windows icon sizes from 16 to 256 pixels and is compiled into Studio, the classic editor and the runtime as a Win32 resource. The UI uses the bundled Inter font rasterized into a compact monochrome 8x12 glyph table, avoiding any font download or runtime installation dependency. It is still a bitmap UI font, not DirectWrite or a scalable font atlas. Regenerate the multi-size icon from its checked-in standard-library Python generator with `py -3 scripts/generate_app_icon.py` from the repository root.
 
 ## Build check
 

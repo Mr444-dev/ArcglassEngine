@@ -30,7 +30,11 @@ cmake --preset %BUILD_PRESET%
 if errorlevel 1 exit /b 1
 
 echo Building Arcglass Engine...
-cmake --build --preset %BUILD_PRESET% --parallel
+if /i "%~1"=="studio" (
+    cmake --build --preset %BUILD_PRESET% --target ArcglassStudio --parallel
+) else (
+    cmake --build --preset %BUILD_PRESET% --parallel
+)
 set "BUILD_RESULT=%ERRORLEVEL%"
 if not "%BUILD_RESULT%"=="0" (
     echo [ERROR] Build failed with exit code %BUILD_RESULT%.

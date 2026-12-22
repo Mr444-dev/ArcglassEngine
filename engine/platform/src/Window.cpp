@@ -170,8 +170,13 @@ bool Window::Initialize(const WindowDesc& desc) {
     wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
     wc.lpfnWndProc = EngineWndProc;
     wc.hInstance = hInstance;
-    wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_ARCGLASS_APP));
-    wc.hIconSm = wc.hIcon;
+    // Let Windows select the closest embedded image independently for each surface.
+    const auto loadMark = [hInstance](int width, int height) {
+        return static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_ARCGLASS_APP),
+                                             IMAGE_ICON, GetSystemMetrics(width), GetSystemMetrics(height), LR_SHARED));
+    };
+    wc.hIcon = loadMark(SM_CXICON, SM_CYICON);
+    wc.hIconSm = loadMark(SM_CXSMICON, SM_CYSMICON);
     wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
     wc.lpszClassName = className;

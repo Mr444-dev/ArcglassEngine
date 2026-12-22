@@ -1792,9 +1792,6 @@ int main(int argc, char** argv) try {
     workspace.home = workspace.root = dir;
     workspace.loadSource(dir / "Orbit.lua");
     DragAcceptFiles(hwnd, TRUE);
-    auto icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101));
-    SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
-    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon);
     workspace.original = renderer.model.parts.front();
     if (argc == 2 && std::string(argv[1]) == "--verify-tree") {
         auto& m = renderer.model;
