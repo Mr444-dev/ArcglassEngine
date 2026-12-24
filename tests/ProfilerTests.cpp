@@ -29,6 +29,19 @@ void TestProfileScopeAndAggregation() {
     ENGINE_ASSERT(t.fps > 58.0f && t.fps < 62.0f, "FrameTelemetry FPS calculation mismatch");
     ENGINE_ASSERT(t.cpuTimeMs > 0.0f, "CPU time must include recorded scopes");
 
+    std::vector<std::thread> writers;
+    for (int i = 0; i < 4; ++i) {
+        writers.emplace_back([&profiler] {
+            for (int j = 0; j < 100; ++j) profiler.RecordScope("Worker", 0.25);
+        });
+    }
+    for (auto& writer : writers) writer.join();
+    const auto snapshot = profiler.GetAllScopeTimes();
+    profiler.EndFrame(0.01f);
+    ENGINE_ASSERT(t.cpuTimeMs == 100.0f, "Repeated scopes must accumulate");
+    ENGINE_ASSERT(snapshot.at("Worker") == 100.0, "Snapshot must survive frame rollover");
+    profiler.EndFrame(0.0f);
+    ENGINE_ASSERT(t.cpuTimeMs == 0.0f && t.fps == 0.0f, "An empty frame must not report stale work");
     ENGINE_LOG_INFO("ProfileScope and Telemetry aggregation passed.");
 }
 

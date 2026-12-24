@@ -1,4 +1,5 @@
 #include "editor/EditorApp.h"
+#include "engine/core/Profiler.h"
 #include "engine/core/Log.h"
 #include "engine/platform/Platform.h"
 #include "engine/platform/Window.h"
@@ -1472,6 +1473,7 @@ int main(int argc, char* argv[]) {
                 break;
             }
         }
+        Engine::Core::Profiler::Get().EndFrame(delta.count());
         fpsTimer += delta.count();
         fpsFrameCount++;
         totalFrames++;

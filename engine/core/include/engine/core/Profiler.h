@@ -5,6 +5,7 @@
 #include <vector>
 #include <unordered_map>
 #include <chrono>
+#include <mutex>
 
 namespace Engine::Core {
 
@@ -61,7 +62,8 @@ public:
     [[nodiscard]] const VRAMTracker& GetVRAM() const noexcept { return m_telemetry.vram; }
 
     [[nodiscard]] double GetScopeTime(const std::string& name) const noexcept;
-    [[nodiscard]] const std::unordered_map<std::string, double>& GetAllScopeTimes() const noexcept {
+    [[nodiscard]] std::unordered_map<std::string, double> GetAllScopeTimes() const {
+        std::lock_guard lock(m_scopeMutex);
         return m_scopeTimes;
     }
 
@@ -69,6 +71,8 @@ private:
     Profiler() = default;
     ~Profiler() = default;
 
+    // Scope writers may run on workers. The frame owner publishes telemetry.
+    mutable std::mutex m_scopeMutex;
     FrameTelemetry m_telemetry;
     std::unordered_map<std::string, double> m_scopeTimes;
 };
@@ -76,17 +80,17 @@ private:
 class ProfileScope {
 public:
     explicit ProfileScope(std::string name)
-        : m_name(std::move(name)), m_start(std::chrono::high_resolution_clock::now()) {}
+        : m_name(std::move(name)), m_start(std::chrono::steady_clock::now()) {}
 
     ~ProfileScope() {
-        const auto end = std::chrono::high_resolution_clock::now();
+        const auto end = std::chrono::steady_clock::now();
         const double ms = std::chrono::duration<double, std::milli>(end - m_start).count();
         Profiler::Get().RecordScope(m_name, ms);
     }
 
 private:
     std::string m_name;
-    std::chrono::high_resolution_clock::time_point m_start;
+    std::chrono::steady_clock::time_point m_start;
 };
 
 #define ENGINE_PROFILE_SCOPE(name) ::Engine::Core::ProfileScope __scope_##__LINE__(name)
