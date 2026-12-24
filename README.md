@@ -1,33 +1,29 @@
-<p align="center">
-  <img src="docs/assets/portfolio-mark.svg" width="96" height="96" alt="Arcglass Engine">
-</p>
+# Arcglass Engine
 
-<h1 align="center">Arcglass Engine</h1>
+**C++20 · Direct3D 12 · HLSL · Lua**
 
-<p align="center"><strong>C++20 · Direct3D 12 · HLSL · Lua · Win32 · CMake</strong></p>
-<p align="center">
-  <a href="https://github.com/Mr444-dev/ArcglassEngine/actions/workflows/ci.yml"><img src="https://github.com/Mr444-dev/ArcglassEngine/actions/workflows/ci.yml/badge.svg?branch=main" alt="Windows build and CTest"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-all_rights_reserved-254256" alt="All rights reserved"></a>
-</p>
+**Which part of this frame costs the most?** I built a Windows editor that lets you inspect the same observatory through five rendering views. The sky and lake took more GPU time than the telescope geometry.
 
-Arcglass is a Windows game engine prototype with a programmable 3D editor, a standalone game sample and a browser companion. In **Solstice**, you can take apart a rendered frame, move a telescope assembly and measure what changes on the GPU.
+[**Try the layout editor ↗**](https://portfolio.michaelrusinek.workers.dev/demos/arcglass-engine/) · [**Download MP4 · 15 s · Frame Lab**](https://raw.githubusercontent.com/Mr444-dev/ArcglassEngine/main/docs/videos/frame-lab.mp4) · [Case study](https://portfolio.michaelrusinek.workers.dev/work/arcglass-engine/) · [Architecture](#architecture) · [Raw data](docs/measurements/solstice.csv)
 
-[![Solstice observatory in Arcglass Studio. Open the full Frame Lab recording.](docs/screenshots/studio-demo.gif)](docs/videos/frame-lab.mp4)
+[![Solstice observatory in the native Direct3D 12 editor](docs/screenshots/studio-demo.gif)](https://raw.githubusercontent.com/Mr444-dev/ArcglassEngine/main/docs/videos/frame-lab.mp4)
 
-<p align="center">
-  <a href="docs/videos/frame-lab.mp4"><strong>Watch Frame Lab</strong></a> ·
-  <a href="docs/videos/studio-tools.mp4"><strong>Watch the editor</strong></a> ·
-  <a href="https://portfolio.michaelrusinek.workers.dev/demos/arcglass-engine/"><strong>Try the browser demo</strong></a>
-</p>
+[Watch Frame Lab on GitHub](docs/videos/frame-lab.mp4) · [Studio guide](docs/STUDIO.md)
 
-<p align="center">
-  <a href="#arcglass-studio">Studio</a> ·
-  <a href="#classic-editor-and-runtime">Classic editor</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#performance">Performance</a> ·
-  <a href="#build-and-test">Build and test</a> ·
-  <a href="#code-tour">Code tour</a>
-</p>
+## How it works
+
+<a href="docs/measurements/solstice.csv">
+  <picture>
+    <source media="(max-width: 700px)" srcset="docs/overview/mobile.svg">
+    <img width="100%" src="docs/overview/overview.svg" alt="Scene to GPU passes to Frame Lab. Median GPU time. 300 frames · milliseconds. Sky + lake 1.211, Shadows 0.532, Geometry 0.433.">
+  </picture>
+</a>
+
+**2.156 ms median scene GPU time** on a GTX 1660 SUPER at 1440 × 900. The full frame interval was 16.662 ms with synchronized presentation. Stage medians do not add up to a frame budget. The browser companion edits transforms. The recording shows the native renderer.
+
+**Read the code** · [Scene data](editor/studio/Scene.cpp) → [Editor and rendering](editor/studio/Studio.cpp) → [Shaders](editor/studio/Studio.hlsl)
+
+[CI](https://github.com/Mr444-dev/ArcglassEngine/actions/workflows/ci.yml) · [License](LICENSE) · [Editor film](docs/videos/studio-tools.mp4) · [Performance](#performance) · [Build and test](#build-and-test) · [Code tour](#code-tour)
 
 ## Arcglass Studio
 
