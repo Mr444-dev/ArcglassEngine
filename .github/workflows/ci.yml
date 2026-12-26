@@ -17,21 +17,19 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
       - name: Set up CMake
         uses: jwlawson/actions-setup-cmake@v2
         with:
           cmake-version: '3.28.x'
 
-      - name: Configure
-        run: cmake --preset windows-msvc-release
-
-      - name: Build
-        run: cmake --build --preset windows-msvc-release --parallel
+      - name: Configure and build with the installed x64 Visual C++ tools
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -no_logo -arch=x64 -host_arch=x64 || exit /b 1
+          cmake --preset windows-msvc-release || exit /b 1
+          cmake --build --preset windows-msvc-release --parallel || exit /b 1
 
       - name: Test
         run: ctest --test-dir build/arcglass-msvc-release -C RelWithDebInfo --output-on-failure --no-tests=error
